@@ -25,6 +25,8 @@ Quill brings AI agent capabilities directly into native applications — without
 
 Inspired by the feather quill, Quill is designed to be small, fast, and independent.
 
+Quill is an open-source learning project. It explores how an agent runtime is built, how to embed a Rust library in iOS and Android apps, and how to combine on-device inference with cloud models. The development process pairs human architecture review with AI-assisted implementation. The long-term goal is a reusable core for multiple AI applications and a public reference for agent runtimes on resource-constrained devices.
+
 ## Design Principles
 
 | Principle | Description |
@@ -33,12 +35,15 @@ Inspired by the feather quill, Quill is designed to be small, fast, and independ
 | **Native** | Rust-powered, no Python or Node.js runtime |
 | **Mobile First** | Designed for iOS and Android |
 | **Embeddable** | Library, not a standalone application |
+| **Performance First** | Measure startup time, memory usage, and runtime overhead on target devices |
 | **Model Agnostic** | Local and cloud-based LLMs |
 | **Modular** | Independent, replaceable components |
 | **General Purpose** | Beyond coding agents |
 | **Privacy Friendly** | On-device processing whenever possible |
 
 ## Architecture
+
+This diagram shows the target architecture. See [Architecture](ARCHITECTURE.md) for module boundaries and the [Phase 1 proposal](docs/phase-1-runtime.md) for the initial runtime design.
 
 ```mermaid
 flowchart TD
@@ -61,6 +66,8 @@ flowchart TD
 ```
 
 ## Roadmap
+
+See the [development roadmap](ROADMAP.md) for the proposed order, acceptance criteria, and the role of NavLink as the first application.
 
 ### Agent Core
 
@@ -108,6 +115,8 @@ flowchart TD
 ## Development Status
 
 Quill is currently in early development. Its architecture, APIs, and roadmap are subject to change.
+
+The repository is in the design phase. See the [collaboration guide](AGENTS.md) and [changelog](CHANGELOG.md).
 
 ## License
 
