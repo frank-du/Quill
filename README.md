@@ -13,6 +13,8 @@
 A lightweight, embeddable AI agent harness written in Rust,<br>
 designed for mobile and edge devices.
 
+[简体中文](README.zh-CN.md)
+
 </div>
 
 ---
