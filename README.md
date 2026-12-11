@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.png" width="120" alt="Quill Logo" />
+<img src="assets/logo.svg" width="120" alt="Quill Logo" />
 
 <h1>Quill</h1>
 
