@@ -1,4 +1,5 @@
 # Quill
+<img width="54" height="54" alt="image" src="https://github.com/user-attachments/assets/94dbd97c-068f-4053-a38f-72d440a6ba65" />
 
 **Lightweight. Native. Intelligent.**
 
