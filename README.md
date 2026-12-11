@@ -1,45 +1,55 @@
-# Quill
-<img width="54" height="54" alt="image" src="https://github.com/user-attachments/assets/94dbd97c-068f-4053-a38f-72d440a6ba65" />
+<div align="center">
 
-**Lightweight. Native. Intelligent.**
+<img src="assets/logo.png" width="120" alt="Quill Logo" />
 
-Quill is a lightweight, embeddable AI agent harness written in Rust, designed for mobile and edge devices.
+<h1>Quill</h1>
 
-Inspired by the feather quill, Quill aims to bring powerful agent capabilities to resource-constrained environments without unnecessary complexity or runtime overhead.
+<p><b>Intelligence without the weight.</b></p>
 
-> Small in footprint. Powerful in capability.
+![Rust](https://img.shields.io/badge/Language-Rust-b7410e?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)
+![Status](https://img.shields.io/badge/Status-Early%20Development-orange?style=flat-square)
 
-## Vision
+A lightweight, embeddable AI agent harness written in Rust,<br>
+designed for mobile and edge devices.
 
-Most existing AI agent harnesses are designed for desktop or server environments.
+</div>
 
-Quill takes a different approach: bringing the agent runtime directly into native applications, where intelligence can run closer to the user.
+---
+
+## Overview
+
+Quill brings AI agent capabilities directly into native applications — without the weight of a traditional runtime.
+
+Inspired by the feather quill, Quill is designed to be small, fast, and independent.
 
 ## Design Principles
 
-- **Lightweight** — Minimal dependencies, low memory footprint.
-- **Native** — Powered by Rust, without requiring a Python or Node.js runtime.
-- **Mobile First** — Designed for iOS and Android.
-- **Embeddable** — Integrates as a library rather than a standalone application.
-- **Model Agnostic** — Designed to support both local and cloud-based LLMs.
-- **Modular** — Independent, replaceable components.
-- **General Purpose** — Not limited to coding agents or specific business domains.
-- **Privacy Friendly** — Enables on-device processing whenever possible.
+| Principle | Description |
+| :--- | :--- |
+| **Lightweight** | Minimal dependencies and memory footprint |
+| **Native** | Rust-powered, no Python or Node.js runtime |
+| **Mobile First** | Designed for iOS and Android |
+| **Embeddable** | Library, not a standalone application |
+| **Model Agnostic** | Local and cloud-based LLMs |
+| **Modular** | Independent, replaceable components |
+| **General Purpose** | Beyond coding agents |
+| **Privacy Friendly** | On-device processing whenever possible |
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A[iOS / SwiftUI] <--> C[Native Bindings]
-    B[Android / Compose] <--> C
+    A[iOS / Swift] <--> C[Native Bindings]
+    B[Android / Kotlin] <--> C
 
     C <--> D
 
-    subgraph D[Quill Core - Rust]
+    subgraph D[Quill Core · Rust]
         E[Agent Loop]
         F[Tool Registry]
         G[Context Manager]
-        H[Session and Memory]
+        H[Session & Memory]
         I[Model Adapter]
     end
 
@@ -50,41 +60,38 @@ flowchart TD
 
 ## Roadmap
 
-### Phase 1 — Agent Core
+### Agent Core
 
-- [ ] Unified LLM interface
+- [ ] Unified model interface
 - [ ] Local and cloud model adapters
-- [ ] Streaming responses
-- [ ] Multi-turn conversations
-- [ ] Tool calling
-- [ ] Tool registry and dispatcher
+- [ ] Streaming and multi-turn conversations
+- [ ] Tool calling and registry
 - [ ] Agent loop
-- [ ] Task cancellation and error handling
+- [ ] Cancellation and error handling
 
-### Phase 2 — Context and Memory
+### Context & Memory
 
 - [ ] Context management
-- [ ] Token budget management
-- [ ] Context compaction
+- [ ] Token budget and compaction
 - [ ] Session management
 - [ ] Persistent memory
 - [ ] RAG integration
 
-### Phase 3 — Native Integration
+### Native Integration
 
 - [ ] Swift bindings
 - [ ] Kotlin bindings
 - [ ] iOS SDK
 - [ ] Android SDK
 - [ ] On-device model integration
-- [ ] Memory and performance optimization
+- [ ] Performance optimization
 
-### Phase 4 — Extended Capabilities
+### Extended Capabilities
 
-- [ ] MCP support
+- [ ] MCP
 - [ ] Skills
-- [ ] Agent events and observability
-- [ ] Evaluation framework
+- [ ] Observability
+- [ ] Evaluation
 - [ ] Performance benchmarks
 
 ## Use Cases
@@ -92,41 +99,24 @@ flowchart TD
 - On-device AI assistants
 - Mobile AI applications
 - Intelligent wearable devices
-- AI-powered IoT applications
+- AI-powered IoT devices
 - Domain-specific agents
-- Privacy-focused personal assistants
-- Hybrid local and cloud AI applications
-
-## Ecosystem
-
-| Project | Description |
-| --- | --- |
-| `quill-harness` | Quill agent harness |
-| `quill-core` | Native Rust agent runtime |
-| `QuillKit` | Planned iOS SDK |
-| `quill-android` | Planned Android SDK |
-| `NavLink` | First planned reference application |
-
-## Philosophy
-
-Quill is built around a simple belief:
-
-AI agents do not necessarily need a heavy runtime, a dedicated server, or a complex infrastructure.
-
-Sometimes, all you need is a small, well-designed core that runs directly on the device.
-
-Quill aims to be that core.
+- Hybrid local and cloud AI
 
 ## Development Status
 
-Quill is currently in the early design and development stage.
-
-The architecture, APIs, and roadmap are subject to change.
+Quill is currently in early development. Its architecture, APIs, and roadmap are subject to change.
 
 ## License
 
-MIT License (planned).
+[MIT License](LICENSE)
 
 ---
 
-**Quill — Intelligence without the weight.**
+<div align="center">
+
+**Quill**
+
+Small in footprint. Powerful in capability.
+
+</div>
