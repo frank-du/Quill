@@ -43,7 +43,7 @@ Quill is an open-source learning project. It explores how an agent runtime is bu
 
 ## Architecture
 
-This diagram shows the target architecture. See [Architecture](ARCHITECTURE.md) for module boundaries and the [Phase 1 proposal](docs/phase-1-runtime.md) for the initial runtime design.
+This diagram shows the target architecture. See [Architecture](ARCHITECTURE.md) for current module boundaries and the [migration design](docs/native-harness-migration.md) for the v0.1–v0.3 implementation decisions.
 
 ```mermaid
 flowchart TD
@@ -65,29 +65,41 @@ flowchart TD
     D <--> L[Application Tools]
 ```
 
+## Getting Started
+
+Install Rust stable, then run the offline example and integration tests.
+
+```sh
+cargo run --example basic_agent
+cargo test --locked
+```
+
+Quill v0.3.0 exposes the Rust `Harness` / `Runtime` API and a C ABI for host-driven model, tool and HTTP execution. For Objective-C and iOS, see the [native integration guide](docs/objc-integration.md) and [C header](include/quill.h).
+
 ## Roadmap
 
 See the [development roadmap](ROADMAP.md) for the proposed order, acceptance criteria, and the role of NavLink as the first application.
 
 ### Agent Core
 
-- [ ] Unified model interface
+- [x] Unified model interface
 - [ ] Local and cloud model adapters
-- [ ] Streaming and multi-turn conversations
-- [ ] Tool calling and registry
-- [ ] Agent loop
-- [ ] Cancellation and error handling
+- [x] Streaming and multi-turn conversations
+- [x] Tool calling and registry
+- [x] Agent loop
+- [x] Cancellation, budgets and timeouts
 
 ### Context & Memory
 
 - [ ] Context management
 - [ ] Token budget and compaction
-- [ ] Session management
+- [x] Session history and snapshot restoration
 - [ ] Persistent memory
 - [ ] RAG integration
 
 ### Native Integration
 
+- [x] C ABI and iOS static-library build
 - [ ] Swift bindings
 - [ ] Kotlin bindings
 - [ ] iOS SDK
@@ -97,9 +109,9 @@ See the [development roadmap](ROADMAP.md) for the proposed order, acceptance cri
 
 ### Extended Capabilities
 
-- [ ] MCP
+- [x] MCP tools over Streamable HTTP
 - [ ] Skills
-- [ ] Observability
+- [x] Structured logs and model request replay
 - [ ] Evaluation
 - [ ] Performance benchmarks
 
@@ -116,7 +128,7 @@ See the [development roadmap](ROADMAP.md) for the proposed order, acceptance cri
 
 Quill is currently in early development. Its architecture, APIs, and roadmap are subject to change.
 
-The repository is in the design phase. See the [collaboration guide](AGENTS.md) and [changelog](CHANGELOG.md).
+Current version: **v0.3.0**. Rust integration tests and a macOS Objective-C demo have passed, including a real public MCP request. iOS device and Apple Silicon simulator static libraries build successfully. The NavLink application integration is pending. See the [collaboration guide](AGENTS.md) and [changelog](CHANGELOG.md).
 
 ## License
 

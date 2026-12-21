@@ -43,7 +43,7 @@ Quill 是一个开源学习项目，探索如何构建 Agent 运行时、如何�
 
 ## 架构
 
-下图展示目标架构。模块边界见[架构文档](ARCHITECTURE.md)，初版运行时方案见[第一阶段设计](docs/phase-1-runtime.md)。
+下图展示目标架构。当前模块边界见[架构文档](ARCHITECTURE.md)，v0.1–v0.3 的实现决策见[迁移设计](docs/native-harness-migration.md)。
 
 ```mermaid
 flowchart TD
@@ -65,29 +65,41 @@ flowchart TD
     D <--> L[宿主应用工具]
 ```
 
+## 快速开始
+
+安装 Rust stable 后，可运行离线示例及集成测试。
+
+```sh
+cargo run --example basic_agent
+cargo test --locked
+```
+
+Quill v0.3.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具和 HTTP 请求由宿主驱动。Objective-C 与 iOS 的使用方式见[原生接入指南](docs/objc-integration.md)及 [C 头文件](include/quill.h)。
+
 ## 路线图
 
 [开发路线图](ROADMAP.md)记录了拟定的开发顺序、验收标准，以及 NavLink 作为首个验证应用的角色。
 
 ### Agent 核心
 
-- [ ] 统一模型接口
+- [x] 统一模型接口
 - [ ] 本地和云端模型适配器
-- [ ] 流式响应和多轮对话
-- [ ] 工具调用与注册
-- [ ] Agent 执行循环
-- [ ] 取消与错误处理
+- [x] 流式响应和多轮对话
+- [x] 工具调用与注册
+- [x] Agent 执行循环
+- [x] 取消、执行预算与超时
 
 ### 上下文与记忆
 
 - [ ] 上下文管理
 - [ ] Token 预算与上下文压缩
-- [ ] 会话管理
+- [x] 会话历史与快照恢复
 - [ ] 记忆持久化
 - [ ] RAG 集成
 
 ### 原生集成
 
+- [x] C ABI 与 iOS 静态库构建
 - [ ] Swift 绑定
 - [ ] Kotlin 绑定
 - [ ] iOS SDK
@@ -97,9 +109,9 @@ flowchart TD
 
 ### 扩展能力
 
-- [ ] MCP
+- [x] MCP Streamable HTTP 工具
 - [ ] Skills
-- [ ] 可观测性
+- [x] 结构化日志与模型请求回放
 - [ ] 评测
 - [ ] 性能基准测试
 
@@ -116,7 +128,7 @@ flowchart TD
 
 Quill 处于早期开发阶段，架构、API 和路线图可能调整。
 
-当前仓库处于设计阶段。参见[开发约定](AGENTS.md)和[变更记录](CHANGELOG.md)。
+当前版本为 **v0.3.0**。已通过 Rust 集成测试、macOS Objective-C 示例和公开 MCP 真实调用验证，iOS 真机与 Apple Silicon 模拟器的静态库已构建通过。NavLink 应用接入待完成。参见[开发约定](AGENTS.md)和[变更记录](CHANGELOG.md)。
 
 ## 许可证
 
