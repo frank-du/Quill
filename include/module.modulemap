@@ -1,0 +1,4 @@
+module Quill {
+    header "quill.h"
+    export *
+}

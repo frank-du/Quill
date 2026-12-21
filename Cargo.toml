@@ -1,0 +1,17 @@
+[package]
+name = "quill"
+version = "0.3.0"
+edition = "2021"
+license = "MIT"
+description = "A native, host-driven agent harness for mobile and edge devices"
+readme = "README.md"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+url = "2"
