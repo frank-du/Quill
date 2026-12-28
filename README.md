@@ -30,15 +30,41 @@ Quill is an open-source learning project focused on embedding agent runtimes in 
 The diagram shows the v0.4 integration boundary. Quill advances the turn synchronously and returns actions. The host schedules the work and feeds the responses back to Quill.
 
 ```mermaid
-flowchart TD
-    Host["Native host<br/>Model adapter · app tools · HTTP · storage"]
-    subgraph Quill["Quill · Rust library"]
-        API["Rust API / C ABI"]
-        Core["Agent loop · context selection<br/>Session history · MCP client"]
-        API --- Core
+flowchart TB
+    subgraph HostPlane["Native host · scheduling and I/O"]
+        Driver("Host driver<br/>Action dispatch"):::hostDriver
+        Model("Model adapter<br/>Local / cloud"):::host
+        AppTools("Application tools"):::host
+        Http("HTTP transport<br/>TLS and streaming"):::host
+        Storage("Session storage"):::host
+        Driver --- Model & AppTools & Http & Storage
     end
-    Host -->|"Requests and callbacks"| API
-    API -->|"Actions and results"| Host
+
+    subgraph Quill["Quill · Rust library"]
+        API("Rust API / C ABI"):::gateway
+        Runtime("Runtime<br/>Tool routing"):::engine
+        Session("Session<br/>History snapshots"):::engine
+        Harness("Harness<br/>Agent loop"):::engine
+        MCP("MCP client<br/>Discovery · calls"):::engine
+        Context("Context selection<br/>Whole-turn history"):::module
+        Registry("Tool registry<br/>Schema validation"):::module
+        Events("Events and logs<br/>Model replay"):::module
+
+        API --> Session & Runtime
+        Runtime --> Harness & MCP
+        Harness --> Context & Registry & Events
+    end
+
+    HostPlane <-->|"Requests and actions"| Quill
+
+    classDef hostDriver fill:#25486E,color:#FFFFFF,stroke:#38638C,stroke-width:1.5px
+    classDef host fill:#E8F1FA,color:#1E3852,stroke:#7899B9
+    classDef gateway fill:#67472B,color:#FFFFFF,stroke:#9C7448,stroke-width:1.5px
+    classDef engine fill:#F2DFC5,color:#422D1C,stroke:#AD8357
+    classDef module fill:#FAF1E3,color:#53391F,stroke:#C3A17A
+    style HostPlane fill:#F3F8FD,color:#25486E,stroke:#7899B9,stroke-width:1.2px
+    style Quill fill:#FFFAF2,color:#67472B,stroke:#BA976F,stroke-width:1.2px
+    linkStyle default stroke:#788595
 ```
 
 See the [architecture guide](ARCHITECTURE.md) for the module relationships and turn sequence, and the [v0.4 sync design](docs/v0.4-navilink-sync.md) for the Objective-C compatibility decisions.

@@ -30,15 +30,41 @@ Quill 是嵌入原生应用的 Rust 库，用于执行一轮 AI Agent 对话。Q
 下图展示 v0.4 的集成边界。Quill 同步推进轮次状态并返回动作，宿主调度实际任务并交回结果。
 
 ```mermaid
-flowchart TD
-    Host["原生宿主<br/>模型适配器 · 业务工具 · HTTP · 存储"]
-    subgraph Quill["Quill · Rust 库"]
-        API["Rust API / C ABI"]
-        Core["Agent Loop · 上下文选择<br/>会话历史 · MCP 客户端"]
-        API --- Core
+flowchart TB
+    subgraph HostPlane["原生宿主 · 调度与 I/O"]
+        Driver("宿主驱动<br/>动作派发与回调"):::hostDriver
+        Model("模型适配器<br/>端侧或云端模型"):::host
+        AppTools("业务工具"):::host
+        Http("HTTP 传输<br/>TLS 与流式响应"):::host
+        Storage("会话存储"):::host
+        Driver --- Model & AppTools & Http & Storage
     end
-    Host -->|"请求与回调"| API
-    API -->|"动作与结果"| Host
+
+    subgraph Quill["Quill · Rust 库"]
+        API("Rust API / C ABI"):::gateway
+        Runtime("Runtime<br/>工具准备与路由"):::engine
+        Session("Session<br/>历史与快照"):::engine
+        Harness("Harness<br/>Agent Loop"):::engine
+        MCP("MCP 客户端<br/>工具发现与调用"):::engine
+        Context("上下文选择<br/>整轮历史与预算"):::module
+        Registry("工具注册表<br/>参数校验"):::module
+        Events("事件与诊断<br/>日志及模型回放"):::module
+
+        API --> Session & Runtime
+        Runtime --> Harness & MCP
+        Harness --> Context & Registry & Events
+    end
+
+    HostPlane <-->|"请求与动作"| Quill
+
+    classDef hostDriver fill:#25486E,color:#FFFFFF,stroke:#38638C,stroke-width:1.5px
+    classDef host fill:#E8F1FA,color:#1E3852,stroke:#7899B9
+    classDef gateway fill:#67472B,color:#FFFFFF,stroke:#9C7448,stroke-width:1.5px
+    classDef engine fill:#F2DFC5,color:#422D1C,stroke:#AD8357
+    classDef module fill:#FAF1E3,color:#53391F,stroke:#C3A17A
+    style HostPlane fill:#F3F8FD,color:#25486E,stroke:#7899B9,stroke-width:1.2px
+    style Quill fill:#FFFAF2,color:#67472B,stroke:#BA976F,stroke-width:1.2px
+    linkStyle default stroke:#788595
 ```
 
 模块关系和执行时序见[架构文档](ARCHITECTURE.md)，与 Objective-C 版的兼容决策见 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
