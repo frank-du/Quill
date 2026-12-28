@@ -115,6 +115,7 @@ impl Runtime {
         options: RunOptions,
     ) -> Result<Vec<Action>, Error> {
         self.idle()?;
+        options.validate()?;
         if request.session_id.is_empty()
             || request.turn_id.is_empty()
             || request.input.trim().is_empty()
@@ -242,9 +243,28 @@ impl Runtime {
         reply: Result<ModelReply, Error>,
         diagnostics: Option<Value>,
     ) -> Vec<Action> {
-        let actions = self
-            .harness
-            .model_completed_with_diagnostics(id, reply, diagnostics);
+        self.model_completed_with_usage(id, reply, diagnostics, None)
+    }
+
+    pub fn model_completed_with_usage(
+        &mut self,
+        id: &str,
+        reply: Result<ModelReply, Error>,
+        diagnostics: Option<Value>,
+        actual_input_tokens: Option<u64>,
+    ) -> Vec<Action> {
+        let actions =
+            self.harness
+                .model_completed_with_usage(id, reply, diagnostics, actual_input_tokens);
+        self.process_harness(actions)
+    }
+
+    pub fn context_measured(
+        &mut self,
+        id: &str,
+        result: Result<Option<u64>, Error>,
+    ) -> Vec<Action> {
+        let actions = self.harness.context_measured(id, result);
         self.process_harness(actions)
     }
     pub fn tool_completed(

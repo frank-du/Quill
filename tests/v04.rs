@@ -145,7 +145,13 @@ fn requested_tool_events_pair_start_and_outcome_without_logs() {
         let turn_id = request.turn_id.clone();
         let session_id = request.session_id.clone();
         let actions = harness
-            .start_with_options(request, RunOptions { turn_events: true })
+            .start_with_options(
+                request,
+                RunOptions {
+                    turn_events: true,
+                    ..Default::default()
+                },
+            )
             .unwrap();
         let (id, _) = generation(&actions);
         let rejected = harness.model_completed(id, Ok(call("bad", "lookup", json!({}))));
@@ -190,4 +196,212 @@ fn requested_tool_events_pair_start_and_outcome_without_logs() {
             .is_empty());
         assert!(harness.tool_timeout(id).is_empty());
     }
+}
+
+fn measurement(actions: &[Action]) -> (&str, &ModelRequest) {
+    actions
+        .iter()
+        .find_map(|action| match action {
+            Action::MeasureContext {
+                operation_id,
+                request,
+            } => Some((operation_id.as_str(), request)),
+            _ => None,
+        })
+        .expect("measure action")
+}
+
+fn respond_to_measurements(
+    harness: &mut Harness,
+    mut actions: Vec<Action>,
+) -> (Vec<Action>, Vec<usize>) {
+    let mut probes = Vec::new();
+    while actions
+        .iter()
+        .any(|action| matches!(action, Action::MeasureContext { .. }))
+    {
+        let (id, request) = measurement(&actions);
+        let history_len = request.messages.len() - request.current_turn_message_count;
+        let history_turns = request.messages[..history_len]
+            .iter()
+            .filter(|message| matches!(message.content, MessageContent::User { .. }))
+            .count();
+        probes.push(history_turns);
+        assert!(probes.len() < 8, "measurement did not converge");
+        let tokens = request.current_turn_message_count as u64 * 20 + history_turns as u64 * 40;
+        actions = harness.context_measured(id, Ok(Some(tokens)));
+    }
+    (actions, probes)
+}
+
+#[test]
+fn context_budget_uses_whole_recent_turns_and_remeasures_after_tool_result() {
+    use quill::{ContextBudget, Message, RunOptions, TurnContext};
+    let mut messages = Vec::new();
+    for index in 0..5 {
+        messages.push(json!({"role":"user","text":format!("valid-{index}")}));
+        messages.push(json!({"role":"assistant","text":"answer"}));
+    }
+    messages.extend([
+        json!({"role":"user","text":"invalid-pair"}),
+        json!({"role":"tool_call","name":"lookup","toolCallId":"unmatched","arguments":{}}),
+        json!({"role":"tool","name":"lookup","toolCallId":"other","data":{}}),
+        json!({"role":"assistant","text":"answer"}),
+        json!({"role":"user","text":"recent"}),
+        json!({"role":"tool_call","name":"lookup","toolCallId":"previous","arguments":{}}),
+        json!({"role":"tool","name":"lookup","toolCallId":"previous","data":{"value":1}}),
+        json!({"role":"assistant","text":"answer"}),
+        json!({"role":"user","text":"incomplete"}),
+    ]);
+    let history: Vec<Message> = serde_json::from_value(Value::Array(messages)).unwrap();
+    let mut session = Session::restore("session".into(), history);
+    let original = session.history().to_vec();
+    let mut request = session.begin("Find a key").unwrap();
+    request.context = Some(TurnContext {
+        instructions: "Help the user".into(),
+        content: "Task context".into(),
+        sources: vec![json!({"page":3})],
+    });
+    request.tool_names.push("lookup".into());
+    let mut harness = Harness::with_config(
+        vec![tool()],
+        HarnessConfig {
+            logging_enabled: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let actions = harness
+        .start_with_options(
+            request,
+            RunOptions {
+                context_budget: Some(ContextBudget {
+                    context_tokens: 144,
+                    reserved_output_tokens: 24,
+                    uses_estimated_input: true,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let (measurement_id, request) = measurement(&actions);
+    assert_eq!(request.messages.len(), 1);
+    assert_eq!(request.context.as_ref().unwrap().sources[0]["page"], 3);
+    assert!(harness
+        .model_partial(measurement_id, "not a generation".into())
+        .is_empty());
+    assert!(harness
+        .model_completed(measurement_id, Ok(ModelReply::answer("too early")))
+        .is_empty());
+    let (actions, probes) = respond_to_measurements(&mut harness, actions);
+    assert_eq!(probes, vec![0, 1, 2, 4, 3]);
+    let (id, request) = generation(&actions);
+    assert_eq!(request.messages.len(), 7);
+    assert_eq!(request.current_turn_message_count, 1);
+    assert!(matches!(&request.messages[0].content,MessageContent::User {text} if text=="valid-4"));
+    assert!(
+        matches!(&request.messages[3].content,MessageContent::ToolCall {tool_call_id,..} if tool_call_id=="previous")
+    );
+    assert!(
+        matches!(&request.messages[4].content,MessageContent::Tool {tool_call_id,..} if tool_call_id=="previous")
+    );
+    let actions = harness.model_completed(id, Ok(call("current", "lookup", json!({"key":"A"}))));
+    let actions = harness.tool_completed(
+        dispatched(&actions),
+        Ok(json!({"value":2}).as_object().unwrap().clone()),
+    );
+    let (_, request) = measurement(&actions);
+    assert_eq!(request.messages.len(), 3);
+    assert_eq!(request.current_turn_message_count, 3);
+    assert!(
+        matches!(&request.messages[1].content,MessageContent::ToolCall {tool_call_id,..} if tool_call_id=="current")
+    );
+    assert!(
+        matches!(&request.messages[2].content,MessageContent::Tool {tool_call_id,..} if tool_call_id=="current")
+    );
+    let (actions, probes) = respond_to_measurements(&mut harness, actions);
+    assert_eq!(probes, vec![0, 1, 2]);
+    let (id, request) = generation(&actions);
+    assert_eq!(request.messages.len(), 7);
+    assert_eq!(request.current_turn_message_count, 3);
+    let snapshot = serde_json::to_value(request).unwrap();
+    assert_eq!(snapshot["currentTurnMessageCount"], 3);
+    assert!(actions.iter().any(|action| matches!(action, Action::Log{event} if event.event=="model.start" && event.details["contextBudget"]["estimatedInputTokens"]==100)));
+    let actions =
+        harness.model_completed_with_usage(id, Ok(ModelReply::answer("Found it")), None, Some(107));
+    let Some(Action::TurnFinished {
+        result: Some(result),
+        ..
+    }) = actions.last()
+    else {
+        panic!("{actions:?}")
+    };
+    let report = result.final_context_budget.unwrap();
+    assert_eq!(report.history_turns_available, 6);
+    assert_eq!(report.history_turns_retained, 1);
+    assert_eq!(report.input_tokens, Some(107));
+    assert_eq!(report.estimated_input_tokens, Some(100));
+    assert!(actions.iter().any(|action| matches!(action, Action::Log{event} if event.event=="model.end" && event.details["contextBudget"]["inputTokens"]==107)));
+    session.commit(result.clone()).unwrap();
+    assert_eq!(&session.history()[..original.len()], original);
+    assert_eq!(session.history().len(), original.len() + 4);
+    let (_, actions) = harness
+        .replay(serde_json::from_value(snapshot.clone()).unwrap())
+        .unwrap();
+    let (_, request) = generation(&actions);
+    assert_eq!(serde_json::to_value(request).unwrap(), snapshot);
+}
+
+#[test]
+fn context_limit_measurement_error_and_cancel_leave_no_pending_run() {
+    use quill::{ContextBudget, RunOptions};
+    let mut harness = Harness::new(vec![]).unwrap();
+    let options = RunOptions {
+        context_budget: Some(ContextBudget {
+            context_tokens: 50,
+            reserved_output_tokens: 10,
+            uses_estimated_input: false,
+        }),
+        ..Default::default()
+    };
+    for (response, expected) in [
+        (Ok(Some(41)), ErrorKind::ContextLimit),
+        (Ok(None), ErrorKind::ContextLimit),
+        (
+            Err(Error::new(ErrorKind::Model, "measurement failed")),
+            ErrorKind::Model,
+        ),
+    ] {
+        let request = Session::new().begin("Measure").unwrap();
+        let actions = harness
+            .start_with_options(request, options.clone())
+            .unwrap();
+        let (id, _) = measurement(&actions);
+        let result = harness.context_measured(id, response);
+        assert!(
+            matches!(result.last(),Some(Action::TurnFinished {result:None,error:Some(error),..}) if error.kind==expected)
+        );
+        assert!(!harness.is_busy());
+    }
+    let request = Session::new().begin("Cancel measurement").unwrap();
+    let turn_id = request.turn_id.clone();
+    let actions = harness
+        .start_with_options(request, options.clone())
+        .unwrap();
+    let (id, _) = measurement(&actions);
+    let result = harness.cancel(&turn_id);
+    assert!(
+        matches!(result.as_slice(), [Action::CancelOperation {operation_id}, Action::TurnFinished {error:Some(error),..}] if operation_id==id && error.kind==ErrorKind::Cancelled)
+    );
+    let actions = harness
+        .start_with_options(Session::new().begin("Next").unwrap(), options)
+        .unwrap();
+    assert!(harness.context_measured(id, Ok(Some(10))).is_empty());
+    let (id, _) = measurement(&actions);
+    let actions = harness.context_measured(id, Ok(Some(40)));
+    let (id, _) = generation(&actions);
+    let finished = harness.model_completed(id, Ok(ModelReply::answer("Done")));
+    assert!(
+        matches!(finished.last(),Some(Action::TurnFinished{result:Some(result),..}) if result.final_context_budget.unwrap().input_tokens==Some(40))
+    );
 }

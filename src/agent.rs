@@ -1,11 +1,16 @@
 use crate::{
-    diagnostics::LogEvent, new_id, tool::ToolRegistry, Error, ErrorKind, Message, MessageContent,
-    ModelReply, ModelRequest, ToolCall, ToolDescriptor, TurnRequest, TurnResult,
+    context::{complete_turns, Selection, SelectionStep},
+    diagnostics::LogEvent,
+    new_id,
+    tool::ToolRegistry,
+    ContextBudget, ContextBudgetReport, Error, ErrorKind, Message, MessageContent, ModelReply,
+    ModelRequest, ToolCall, ToolDescriptor, TurnRequest, TurnResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
     collections::HashSet,
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -34,6 +39,13 @@ impl Default for HarnessConfig {
 #[serde(default, rename_all = "camelCase")]
 pub struct RunOptions {
     pub turn_events: bool,
+    pub context_budget: Option<ContextBudget>,
+}
+
+impl RunOptions {
+    pub(crate) fn validate(&self) -> Result<(), Error> {
+        self.context_budget.map_or(Ok(()), ContextBudget::validate)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -71,6 +83,10 @@ pub struct TurnEvent {
 )]
 pub enum Action {
     Generate {
+        operation_id: String,
+        request: ModelRequest,
+    },
+    MeasureContext {
         operation_id: String,
         request: ModelRequest,
     },
@@ -132,6 +148,8 @@ struct ActiveTurn {
     pending: Pending,
     config: HarnessConfig,
     options: RunOptions,
+    history_turns: Vec<Range<usize>>,
+    context_report: Option<ContextBudgetReport>,
     model_calls: usize,
     tool_calls: usize,
     tool_call_ids: HashSet<String>,
@@ -140,6 +158,10 @@ struct ActiveTurn {
 }
 
 enum Pending {
+    Measure {
+        id: String,
+        selection: Selection,
+    },
     Model {
         id: String,
         started: Instant,
@@ -154,7 +176,7 @@ enum Pending {
 impl Pending {
     fn id(&self) -> &str {
         match self {
-            Self::Model { id, .. } | Self::Tool { id, .. } => id,
+            Self::Measure { id, .. } | Self::Model { id, .. } | Self::Tool { id, .. } => id,
         }
     }
 }
@@ -197,6 +219,58 @@ impl ActiveTurn {
     }
 
     fn model_action(&mut self, actions: &mut Vec<Action>) {
+        self.context_report = None;
+        if self.options.context_budget.is_some() {
+            self.measure_context(actions, Selection::default());
+        } else {
+            let request = self.model_request(self.request.history.clone(), false);
+            self.generate(actions, request, None);
+        }
+    }
+
+    fn model_request(&self, mut messages: Vec<Message>, budgeted: bool) -> ModelRequest {
+        messages.extend(self.added.iter().cloned());
+        ModelRequest {
+            messages,
+            current_turn_message_count: if budgeted { self.added.len() } else { 0 },
+            context: self.request.context.clone(),
+            tools: if self.tool_calls >= self.config.max_tool_calls {
+                Vec::new()
+            } else {
+                self.tools.clone()
+            },
+        }
+    }
+
+    fn budgeted_request(&self, count: usize) -> ModelRequest {
+        let turns = &self.history_turns[self.history_turns.len() - count..];
+        let history = turns
+            .iter()
+            .flat_map(|range| self.request.history[range.clone()].iter())
+            .cloned()
+            .collect();
+        self.model_request(history, true)
+    }
+
+    fn measure_context(&mut self, actions: &mut Vec<Action>, selection: Selection) {
+        let request = self.budgeted_request(selection.count);
+        let id = new_id();
+        self.pending = Pending::Measure {
+            id: id.clone(),
+            selection,
+        };
+        actions.push(Action::MeasureContext {
+            operation_id: id,
+            request,
+        });
+    }
+
+    fn generate(
+        &mut self,
+        actions: &mut Vec<Action>,
+        request: ModelRequest,
+        budget: Option<ContextBudgetReport>,
+    ) {
         let id = new_id();
         self.pending = Pending::Model {
             id: id.clone(),
@@ -204,26 +278,14 @@ impl ActiveTurn {
         };
         self.draft.clear();
         self.model_calls += 1;
-        let request = ModelRequest {
-            messages: self
-                .request
-                .history
-                .iter()
-                .chain(&self.added)
-                .cloned()
-                .collect(),
-            context: self.request.context.clone(),
-            tools: if self.tool_calls >= self.config.max_tool_calls {
-                Vec::new()
-            } else {
-                self.tools.clone()
-            },
-        };
-        self.log(
-            actions,
-            "model.start",
-            || json!({"step": self.model_calls, "request": request}),
-        );
+        self.context_report = budget;
+        self.log(actions, "model.start", || {
+            let mut details = json!({"step": self.model_calls, "request": request});
+            if let Some(budget) = budget {
+                details["contextBudget"] = json!(budget);
+            }
+            details
+        });
         actions.push(Action::Generate {
             operation_id: id,
             request,
@@ -322,6 +384,7 @@ impl Harness {
         options: RunOptions,
     ) -> Result<Vec<Action>, Error> {
         self.require_idle()?;
+        options.validate()?;
         if request.session_id.is_empty()
             || request.turn_id.is_empty()
             || request.input.trim().is_empty()
@@ -338,6 +401,11 @@ impl Harness {
             },
         );
         let tools = self.registry.allowed(&request.tool_names);
+        let history_turns = if options.context_budget.is_some() {
+            complete_turns(&request.history)
+        } else {
+            Vec::new()
+        };
         let mut turn = ActiveTurn {
             request,
             added: vec![user],
@@ -348,6 +416,8 @@ impl Harness {
             },
             config: self.config.clone(),
             options,
+            history_turns,
+            context_report: None,
             model_calls: 0,
             tool_calls: 0,
             tool_call_ids: HashSet::new(),
@@ -359,6 +429,59 @@ impl Harness {
         turn.model_action(&mut actions);
         self.active = Some(turn);
         Ok(actions)
+    }
+
+    /// Report the token count for the exact candidate in `MeasureContext`.
+    /// `Ok(None)` means the adapter could not fit the candidate in its input limit.
+    pub fn context_measured(
+        &mut self,
+        operation_id: &str,
+        result: Result<Option<u64>, Error>,
+    ) -> Vec<Action> {
+        let Some(turn) = &mut self.active else {
+            return Vec::new();
+        };
+        let Pending::Measure { id, mut selection } = &turn.pending else {
+            return Vec::new();
+        };
+        if id != operation_id {
+            return Vec::new();
+        }
+        let Some(budget) = turn.options.context_budget else {
+            return Vec::new();
+        };
+        let available = turn.history_turns.len();
+        let mut actions = Vec::new();
+        let (error, tokens) = match result {
+            Ok(tokens) => match selection.measured(tokens, budget.input_limit(), available) {
+                SelectionStep::MeasureAgain => {
+                    turn.measure_context(&mut actions, selection);
+                    return actions;
+                }
+                SelectionStep::Fit { count, tokens } => {
+                    let request = turn.budgeted_request(count);
+                    turn.generate(
+                        &mut actions,
+                        request,
+                        Some(budget.report(available, count, Some(tokens))),
+                    );
+                    return actions;
+                }
+                SelectionStep::OverLimit => (
+                    Error::new(
+                        ErrorKind::ContextLimit,
+                        "Current turn exceeds the model input budget",
+                    ),
+                    tokens,
+                ),
+            },
+            Err(error) => (error, None),
+        };
+        turn.log(&mut actions, "context.error", || {
+            json!({"contextBudget": budget.report(available, 0, tokens), "message": error.message})
+        });
+        actions.extend(self.finish(Err(error)));
+        actions
     }
 
     pub fn model_partial(&mut self, operation_id: &str, text: String) -> Vec<Action> {
@@ -400,6 +523,16 @@ impl Harness {
         reply: Result<ModelReply, Error>,
         diagnostics: Option<Value>,
     ) -> Vec<Action> {
+        self.model_completed_with_usage(operation_id, reply, diagnostics, None)
+    }
+
+    pub fn model_completed_with_usage(
+        &mut self,
+        operation_id: &str,
+        reply: Result<ModelReply, Error>,
+        diagnostics: Option<Value>,
+        actual_input_tokens: Option<u64>,
+    ) -> Vec<Action> {
         if self
             .replay
             .as_ref()
@@ -416,10 +549,16 @@ impl Harness {
         if id != operation_id {
             return Vec::new();
         }
+        if let (Some(report), Some(tokens)) = (&mut turn.context_report, actual_input_tokens) {
+            report.input_tokens = Some(tokens);
+        }
         let mut actions = Vec::new();
         turn.log(&mut actions, "model.end", || {
             let mut details = model_details(&reply, &turn.draft, *started, diagnostics);
             details["step"] = json!(turn.model_calls);
+            if let Some(budget) = turn.context_report {
+                details["contextBudget"] = json!(budget);
+            }
             details
         });
         let reply = match reply {
@@ -599,6 +738,7 @@ impl Harness {
             operation_id: turn.pending.id().to_owned(),
         }];
         match &turn.pending {
+            Pending::Measure { .. } => {},
             Pending::Tool { call, .. } => {
                 turn.tool_event(&mut actions, TurnEventKind::Cancelled, call);
                 turn.log(&mut actions, "tool.cancelled", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id}));
@@ -611,6 +751,12 @@ impl Harness {
 
     pub fn replay(&mut self, request: ModelRequest) -> Result<(String, Vec<Action>), Error> {
         self.require_idle()?;
+        if request.current_turn_message_count > request.messages.len() {
+            return Err(Error::new(
+                ErrorKind::InvalidRequest,
+                "Current-turn message count exceeds the model request length",
+            ));
+        }
         let replay = Replay {
             id: new_id(),
             operation_id: new_id(),
@@ -696,6 +842,7 @@ impl Harness {
                         turn_id: turn_id.clone(),
                         answer,
                         new_messages: std::mem::take(&mut turn.added),
+                        final_context_budget: turn.context_report,
                     }),
                     None,
                 )

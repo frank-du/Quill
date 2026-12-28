@@ -9,6 +9,13 @@ pub struct ModelRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<TurnContext>,
     pub tools: Vec<ToolDescriptor>,
+    /// Number of messages at the end of a budgeted request belonging to this turn.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub current_turn_message_count: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

@@ -13,6 +13,7 @@ pub enum ErrorKind {
     Cancelled,
     ToolLimit,
     ToolTimeout,
+    ContextLimit,
     InvalidResult,
     Mcp,
 }

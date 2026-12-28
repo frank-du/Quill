@@ -1,4 +1,4 @@
-use crate::{new_id, ToolCall};
+use crate::{new_id, ContextBudgetReport, ToolCall};
 use serde::{de, ser, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
@@ -164,4 +164,6 @@ pub struct TurnResult {
     pub turn_id: String,
     pub answer: String,
     pub new_messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_context_budget: Option<ContextBudgetReport>,
 }

@@ -294,7 +294,13 @@ fn cached_remote_connects_lazily_and_rpc_error_becomes_tool_data() {
     let mut session = Session::new();
     let turn = session.begin("weather").unwrap();
     let ready = runtime
-        .start_with_options(turn, quill::RunOptions { turn_events: true })
+        .start_with_options(
+            turn,
+            quill::RunOptions {
+                turn_events: true,
+                ..Default::default()
+            },
+        )
         .unwrap();
     assert!(!ready
         .iter()

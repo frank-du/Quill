@@ -1,6 +1,7 @@
 //! Host-driven agent execution. The host performs asynchronous I/O and feeds its
 //! results back to the harness; each transition returns the next actions.
 pub mod agent;
+pub mod context;
 pub mod diagnostics;
 pub mod error;
 pub mod ffi;
@@ -12,6 +13,7 @@ pub mod session;
 pub mod tool;
 
 pub use agent::{Action, Harness, HarnessConfig, RunOptions, TurnEvent, TurnEventKind};
+pub use context::{ContextBudget, ContextBudgetReport};
 pub use diagnostics::LogEvent;
 pub use error::{Error, ErrorKind};
 pub use message::{Message, MessageContent, TurnContext, TurnRequest, TurnResult};

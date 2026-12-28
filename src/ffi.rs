@@ -65,6 +65,14 @@ enum Command {
         reply: Option<Value>,
         error: Option<Error>,
         diagnostics: Option<Value>,
+        actual_input_tokens: Option<u64>,
+    },
+    ContextMeasured {
+        operation_id: String,
+        input_tokens: Option<u64>,
+        #[serde(default)]
+        exceeds_limit: bool,
+        error: Option<Error>,
     },
     ToolCompleted {
         operation_id: String,
@@ -208,16 +216,37 @@ impl QuillHandle {
                 reply,
                 error,
                 diagnostics,
+                actual_input_tokens,
             } => {
                 let result = completion(reply, error)?.and_then(|reply| {
                     serde_json::from_value::<ModelReply>(reply).map_err(|_| {
                         Error::new(ErrorKind::InvalidResult, "Model returned an invalid reply")
                     })
                 });
-                Reply::actions(
-                    self.runtime
-                        .model_completed(&operation_id, result, diagnostics),
-                )
+                Reply::actions(self.runtime.model_completed_with_usage(
+                    &operation_id,
+                    result,
+                    diagnostics,
+                    actual_input_tokens,
+                ))
+            }
+            Command::ContextMeasured {
+                operation_id,
+                input_tokens,
+                exceeds_limit,
+                error,
+            } => {
+                let result = match (input_tokens, exceeds_limit, error) {
+                    (Some(tokens), false, None) => Ok(Some(tokens)),
+                    (None, true, None) => Ok(None),
+                    (None, false, Some(error)) => Err(error),
+                    _ => {
+                        return Err(invalid(
+                            "Context measurement requires inputTokens, exceedsLimit, or error",
+                        ))
+                    }
+                };
+                Reply::actions(self.runtime.context_measured(&operation_id, result))
             }
             Command::ToolCompleted {
                 operation_id,

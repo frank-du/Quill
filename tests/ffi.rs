@@ -131,3 +131,50 @@ fn v04_opt_in_actions_and_malformed_tool_result() {
         quill_destroy(handle);
     }
 }
+
+#[test]
+fn v04_c_abi_context_measurement_reports_actual_input_tokens() {
+    let handle = quill_create();
+    assert!(!handle.is_null());
+    let request =
+        json!({"sessionId":"session","turnId":"turn","input":"Hello","history":[],"toolNames":[]});
+    let invalid = command(
+        handle,
+        json!({"type":"start","request":request,"options":{"contextBudget":{"contextTokens":10,"reservedOutputTokens":10}}}),
+    );
+    assert_eq!(invalid["error"]["kind"], "invalid_request");
+    let start = command(
+        handle,
+        json!({"type":"start","request":request,"options":{"contextBudget":{"contextTokens":96,"reservedOutputTokens":16,"usesEstimatedInput":true}}}),
+    );
+    let measure = &start["actions"][0];
+    assert_eq!(measure["type"], "measure_context");
+    assert_eq!(measure["request"]["currentTurnMessageCount"], 1);
+    let id = &measure["operationId"];
+    let ambiguous = command(
+        handle,
+        json!({"type":"context_measured","operationId":id,"inputTokens":29,"exceedsLimit":true}),
+    );
+    assert_eq!(ambiguous["ok"], false);
+    let steps = command(
+        handle,
+        json!({"type":"context_measured","operationId":id,"inputTokens":29}),
+    );
+    let generate = &steps["actions"][0];
+    assert_eq!(generate["type"], "generate");
+    assert_eq!(generate["request"], measure["request"]);
+    let steps = command(
+        handle,
+        json!({"type":"model_completed","operationId":generate["operationId"],"reply":{"text":"Hello"},"actualInputTokens":31}),
+    );
+    assert_eq!(
+        steps["actions"][0]["result"]["finalContextBudget"],
+        json!({
+            "contextTokens":96,"reservedOutputTokens":16,"historyTurnsAvailable":0,"historyTurnsRetained":0,
+            "inputTokens":31,"estimatedInputTokens":29
+        })
+    );
+    unsafe {
+        quill_destroy(handle);
+    }
+}
