@@ -1,6 +1,6 @@
 # NativeHarness 迁移方案（v0.1–v0.3）
 
-状态为已确认、已实施至 v0.3.0。以 Objective-C NativeHarness 的当前能力作为 Rust 实现的功能基线，版本号与该实现保持一致。
+本文记录 v0.1–v0.3 的迁移设计和历史行为。当前的工具恢复、事件与上下文预算见 [v0.4 同步设计](v0.4-navilink-sync.md)。
 
 ## 版本与验收范围
 
@@ -87,4 +87,4 @@ Rust 负责 JSON-RPC、协议版本协商（2025-03-26、2025-06-18、2025-11-25
 
 ## 当前基线
 
-OC v0.1 与 v0.2 已在参考项目中有版本实现。v0.3 包含尚未提交的 MCP 和统一工具入口代码，已通过原项目的自动化测试以及真实 MCP 调用。本仓库已按 v0.1、v0.2、v0.3 依次实现和测试。C ABI 及 Objective-C 示例可用于独立验证，实际 NavLink 应用的接入在宿主验证阶段进行。参见[原生接入指南](objc-integration.md)。
+迁移基线来自 NaviLink Objective-C 的 v0.1–v0.3。MCP 和统一本地与远程工具的实现随 `8c4acf7` 提交。Quill 随后完成 v0.1、v0.2、v0.3 的实现和测试，NaviLink 在 `bf816a6` 中加入可切换的 Quill v0.3 桥接。当前接入方式见[原生接入指南](objc-integration.md)。

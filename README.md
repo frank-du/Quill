@@ -21,100 +21,50 @@ designed for mobile and edge devices.
 
 ## Overview
 
-Quill brings AI agent capabilities directly into native applications — without the weight of a traditional runtime.
+Quill is a Rust library for running AI agent turns inside native apps. It coordinates model requests, tool calls, and conversation history. The host application provides the model adapter, tools, HTTP transport, storage, and UI.
 
-Inspired by the feather quill, Quill is designed to be small, fast, and independent.
-
-Quill is an open-source learning project. It explores how an agent runtime is built, how to embed a Rust library in iOS and Android apps, and how to combine on-device inference with cloud models. The development process pairs human architecture review with AI-assisted implementation. The long-term goal is a reusable core for multiple AI applications and a public reference for agent runtimes on resource-constrained devices.
-
-## Design Principles
-
-| Principle | Description |
-| :--- | :--- |
-| **Lightweight** | Minimal dependencies and memory footprint |
-| **Native** | Rust-powered, no Python or Node.js runtime |
-| **Mobile First** | Designed for iOS and Android |
-| **Embeddable** | Library, not a standalone application |
-| **Performance First** | Measure startup time, memory usage, and runtime overhead on target devices |
-| **Model Agnostic** | Local and cloud-based LLMs |
-| **Modular** | Independent, replaceable components |
-| **General Purpose** | Beyond coding agents |
-| **Privacy Friendly** | On-device processing whenever possible |
+Quill is an open-source learning project focused on embedding agent runtimes in mobile and edge applications. iOS and Android are design targets. The current native build and link checks cover macOS and iOS. The project prioritizes a small dependency footprint. Startup time, memory use, and integration size are measured during device integration.
 
 ## Architecture
 
-This diagram shows the target architecture. See [Architecture](ARCHITECTURE.md) for current module boundaries and the [migration design](docs/native-harness-migration.md) for the v0.1–v0.3 implementation decisions. See the [v0.4 sync design](docs/v0.4-navilink-sync.md) for the latest changes.
+The diagram shows the v0.4 integration boundary. Quill advances the turn synchronously and returns actions. The host schedules the work and feeds the responses back to Quill.
 
 ```mermaid
 flowchart TD
-    A[iOS / Swift] <--> C[Native Bindings]
-    B[Android / Kotlin] <--> C
-
-    C <--> D
-
-    subgraph D[Quill Core · Rust]
-        E[Agent Loop]
-        F[Tool Registry]
-        G[Context Manager]
-        H[Session & Memory]
-        I[Model Adapter]
+    Host["Native host<br/>Model adapter · app tools · HTTP · storage"]
+    subgraph Quill["Quill · Rust library"]
+        API["Rust API / C ABI"]
+        Core["Agent loop · context selection<br/>Session history · MCP client"]
+        API --- Core
     end
-
-    D <--> J[Local LLM]
-    D <--> K[Cloud LLM]
-    D <--> L[Application Tools]
+    Host -->|"Requests and callbacks"| API
+    API -->|"Actions and results"| Host
 ```
+
+See the [architecture guide](ARCHITECTURE.md) for the module relationships and turn sequence, and the [v0.4 sync design](docs/v0.4-navilink-sync.md) for the Objective-C compatibility decisions.
+
+## What v0.4 Supports
+
+- Streaming drafts, multi-step tool calls, cancellation, timeouts, and recoverable tool errors.
+- Session snapshots and whole-turn history selection using token counts supplied by the model adapter.
+- MCP tool discovery and calls over Streamable HTTP, using the host transport.
+- Structured logs, model request replay, and tool lifecycle events that the host enables per turn.
+- A Rust API, a C ABI, and an iOS XCFramework build for arm64 devices and Apple Silicon simulators.
 
 ## Getting Started
 
-Install Rust stable, then run the offline example and integration tests.
+With Rust stable installed, run the example and integration tests. The example uses a deterministic model and a local tool. Cargo may download dependencies on the first run.
 
 ```sh
-cargo run --example basic_agent
+cargo run --locked --example basic_agent
 cargo test --locked
 ```
 
-Quill v0.4.0 exposes the Rust `Harness` / `Runtime` API and a C ABI for host-driven model, tool and HTTP execution. For Objective-C and iOS, see the [native integration guide](docs/objc-integration.md) and [C header](include/quill.h).
+For the Objective-C example, C header, and Xcode build instructions, see the [native integration guide](docs/objc-integration.md).
 
 ## Roadmap
 
-See the [development roadmap](ROADMAP.md) for the proposed order, acceptance criteria, and the role of NavLink as the first application.
-
-### Agent Core
-
-- [x] Unified model interface
-- [ ] Local and cloud model adapters
-- [x] Streaming and multi-turn conversations
-- [x] Tool calling and registry
-- [x] Agent loop
-- [x] Cancellation, budgets and timeouts
-- [x] Recoverable tool errors and opt-in tool lifecycle events
-
-### Context & Memory
-
-- [x] Whole-turn history selection and host-measured token budgets
-- [ ] Context compaction
-- [x] Session history and snapshot restoration
-- [ ] Persistent memory
-- [ ] RAG integration
-
-### Native Integration
-
-- [x] C ABI and iOS static-library build
-- [ ] Swift bindings
-- [ ] Kotlin bindings
-- [ ] iOS SDK
-- [ ] Android SDK
-- [ ] On-device model integration
-- [ ] Performance optimization
-
-### Extended Capabilities
-
-- [x] MCP tools over Streamable HTTP
-- [ ] Skills
-- [x] Structured logs and model request replay
-- [ ] Evaluation
-- [ ] Performance benchmarks
+NavLink is the first application used to validate Quill with real models and tools. The [roadmap](ROADMAP.md) tracks delivered milestones, device acceptance, and future work such as context compaction and additional native bindings.
 
 ## Use Cases
 
@@ -127,9 +77,7 @@ See the [development roadmap](ROADMAP.md) for the proposed order, acceptance cri
 
 ## Development Status
 
-Quill is currently in early development. Its architecture, APIs, and roadmap are subject to change.
-
-Current version **v0.4.0**. Rust integration tests, the macOS Objective-C example, and iOS device and Apple Silicon simulator builds cover the standalone library. NavLink’s v0.4 bridge update and device acceptance are pending. See the [collaboration guide](AGENTS.md) and [changelog](CHANGELOG.md).
+Quill is in early development. The current version is **v0.4.0**. Standalone verification includes Rust tests, the macOS Objective-C example, a live MCP call, and iOS builds and link checks. See the [verification record](docs/objc-integration.md#v040-验证记录), [changelog](CHANGELOG.md), and [collaboration guide](AGENTS.md).
 
 ## License
 

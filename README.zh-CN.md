@@ -21,100 +21,50 @@
 
 ## 项目概览
 
-Quill 将 AI Agent 能力直接集成到原生应用中，降低引入运行时的开销。
+Quill 是嵌入原生应用的 Rust 库，用于执行一轮 AI Agent 对话。Quill 协调模型请求、工具调用和会话历史。模型适配器、业务工具、HTTP 传输、存储和界面由宿主应用提供。
 
-Quill 的名字源于羽毛笔，设计追求轻量、快速和独立。
-
-Quill 是一个开源学习项目，探索如何构建 Agent 运行时、如何将 Rust 库嵌入 iOS 和 Android 应用，以及如何结合端侧推理与云端模型。项目由维护者评审架构，AI 辅助实现。长期目标是为多种 AI 应用提供可复用的核心，并为资源受限设备上的 Agent 运行时提供公开参考。
-
-## 设计原则
-
-| 原则 | 说明 |
-| :--- | :--- |
-| **轻量** | 尽量减少依赖与内存占用 |
-| **原生** | 使用 Rust 实现，无需 Python 或 Node.js 运行时 |
-| **移动端优先** | 面向 iOS 和 Android 设计 |
-| **可嵌入** | 以库的形式集成到宿主应用 |
-| **性能优先** | 在目标设备上实测启动时间、内存占用和运行开销 |
-| **模型无关** | 支持本地和云端大语言模型 |
-| **模块化** | 各组件独立，可替换 |
-| **通用** | 适用于编程助手等多种 Agent 应用 |
-| **隐私友好** | 条件允许时优先在设备上处理数据 |
+这是一个面向移动端与边缘设备的开源学习项目。iOS 和 Android 是设计目标，现有原生构建与链接验证覆盖 macOS 和 iOS。项目优先控制依赖，启动时间、内存占用和集成体积以设备实测为准。
 
 ## 架构
 
-下图展示目标架构。当前模块边界见[架构文档](ARCHITECTURE.md)，v0.1–v0.3 的实现决策见[迁移设计](docs/native-harness-migration.md)，本次更新见 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
+下图展示 v0.4 的集成边界。Quill 同步推进轮次状态并返回动作，宿主调度实际任务并交回结果。
 
 ```mermaid
 flowchart TD
-    A[iOS / Swift] <--> C[原生绑定]
-    B[Android / Kotlin] <--> C
-
-    C <--> D
-
-    subgraph D[Quill 核心 · Rust]
-        E[Agent 执行循环]
-        F[工具注册表]
-        G[上下文管理]
-        H[会话与记忆]
-        I[模型适配器]
+    Host["原生宿主<br/>模型适配器 · 业务工具 · HTTP · 存储"]
+    subgraph Quill["Quill · Rust 库"]
+        API["Rust API / C ABI"]
+        Core["Agent Loop · 上下文选择<br/>会话历史 · MCP 客户端"]
+        API --- Core
     end
-
-    D <--> J[本地大语言模型]
-    D <--> K[云端大语言模型]
-    D <--> L[宿主应用工具]
+    Host -->|"请求与回调"| API
+    API -->|"动作与结果"| Host
 ```
+
+模块关系和执行时序见[架构文档](ARCHITECTURE.md)，与 Objective-C 版的兼容决策见 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
+
+## v0.4 已实现能力
+
+- 流式草稿、多步工具调用、取消、超时及可恢复的工具错误回传。
+- 会话快照，以及按模型适配器报告的 Token 数筛选完整历史轮次。
+- 通过宿主传输发现和调用 Streamable HTTP MCP 工具。
+- 结构化日志、模型请求回放，以及由宿主按轮启用的工具运行事件。
+- Rust API、C ABI，以及面向 arm64 真机与 Apple Silicon 模拟器的 iOS XCFramework 构建。
 
 ## 快速开始
 
-安装 Rust stable 后，可运行离线示例及集成测试。
+安装 Rust stable 后运行示例和集成测试。示例使用确定性假模型和本地工具，首次运行时 Cargo 可能需要下载依赖。
 
 ```sh
-cargo run --example basic_agent
+cargo run --locked --example basic_agent
 cargo test --locked
 ```
 
-Quill v0.4.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具和 HTTP 请求由宿主驱动。Objective-C 与 iOS 的使用方式见[原生接入指南](docs/objc-integration.md)及 [C 头文件](include/quill.h)。
+Objective-C 示例、C 头文件和 Xcode 构建步骤见[原生接入指南](docs/objc-integration.md)。
 
 ## 路线图
 
-[开发路线图](ROADMAP.md)记录了拟定的开发顺序、验收标准，以及 NavLink 作为首个验证应用的角色。
-
-### Agent 核心
-
-- [x] 统一模型接口
-- [ ] 本地和云端模型适配器
-- [x] 流式响应和多轮对话
-- [x] 工具调用与注册
-- [x] Agent 执行循环
-- [x] 取消、执行预算与超时
-- [x] 可恢复的工具错误和可选运行事件
-
-### 上下文与记忆
-
-- [x] 完整轮次筛选与宿主计量的 Token 预算
-- [ ] 上下文压缩
-- [x] 会话历史与快照恢复
-- [ ] 记忆持久化
-- [ ] RAG 集成
-
-### 原生集成
-
-- [x] C ABI 与 iOS 静态库构建
-- [ ] Swift 绑定
-- [ ] Kotlin 绑定
-- [ ] iOS SDK
-- [ ] Android SDK
-- [ ] 端侧模型集成
-- [ ] 性能优化
-
-### 扩展能力
-
-- [x] MCP Streamable HTTP 工具
-- [ ] Skills
-- [x] 结构化日志与模型请求回放
-- [ ] 评测
-- [ ] 性能基准测试
+NavLink 是首个使用真实模型和业务工具验证 Quill 的应用。已完成的里程碑、真机验收路径，以及上下文压缩、更多原生绑定等后续事项见[开发路线图](ROADMAP.md)。
 
 ## 应用场景
 
@@ -127,9 +77,7 @@ Quill v0.4.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具
 
 ## 开发状态
 
-Quill 处于早期开发阶段，架构、API 和路线图可能调整。
-
-当前版本为 **v0.4.0**。独立库已通过 Rust 集成测试、macOS Objective-C 示例，以及 iOS 真机和 Apple Silicon 模拟器构建。NavLink v0.4 桥接升级和真机验收留待接入阶段。参见[开发约定](AGENTS.md)和[变更记录](CHANGELOG.md)。
+Quill 处于早期开发阶段，当前版本为 **v0.4.0**。独立库验证涵盖 Rust 测试、macOS Objective-C 示例、真实 MCP 调用以及 iOS 构建和链接。参见[验证记录](docs/objc-integration.md#v040-验证记录)、[变更记录](CHANGELOG.md)和[开发约定](AGENTS.md)。
 
 ## 许可证
 

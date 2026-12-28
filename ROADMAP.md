@@ -1,6 +1,6 @@
 # Quill 开发路线图
 
-Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当前交付版本为 **v0.4.0**，功能基线与 NativeHarness 的 v0.1–v0.4 对齐。
+Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当前交付版本为 **v0.4.0**，覆盖 Objective-C NativeHarness v0.1–v0.4 的通用运行时能力。
 
 ## v0.1 · 基础 Harness（完成）
 
@@ -33,8 +33,8 @@ Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当
 
 ## 后续待评审
 
-1. **NavLink v0.4 接入。** 更新现有 Quill 桥接，连接宿主的模型计量、工具事件和预算明细，在 iPhone 上完成真实场景验收。
-2. **上下文进一步管理。** 按需求评审长对话压缩及持久化策略。
+1. **NavLink v0.4 验收。** 在 iPhone 上验证模型计量、工具事件、预算明细，以及两种 Harness 切换时的会话连续性。
+2. **长对话与持久化。** 按需求评审上下文压缩及持久化策略。
 3. **更多原生宿主。** 基于真实集成需求评估 Swift/Kotlin 封装、Android SDK、本地推理适配及端云协同。
 4. **扩展能力。** 评审并行工具、授权、Checkpoint/Resume、Skills、Memory、RAG 接口、可观测性与评测。
 

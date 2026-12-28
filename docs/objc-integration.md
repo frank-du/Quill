@@ -18,8 +18,8 @@ target/objc_host
 # 使用 v0.4 上下文计量、工具错误回传及运行事件
 target/objc_host --v04
 
-# 可选，公开 Open-Meteo MCP 城市查询（需要联网）
-target/objc_host --live
+# 可选，通过公开 Open-Meteo MCP 工具查询城市（需要联网）
+target/objc_host --v04 --live
 ```
 
 示例文件 [`examples/objc_host.m`](../examples/objc_host.m) 使用 Foundation、C ABI、确定性假模型和宿主工具。默认运行验证两轮对话及历史提交；`--live` 使用 NSURLSession 传输，验证真实 MCP 握手、工具发现、工具调用与结构化结果。`--v04` 还会令模型先提交一次无效工具参数、接收错误并修正，然后显示工具事件和最终预算。示例的模型回复及计量由确定性逻辑提供，实际模型适配由 App 提供。
@@ -39,19 +39,22 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 ```objc
 QuillHandle *handle = quill_create();
-NSDictionary *command = @{@"type": @"session_begin", @"input": @"你好"};
+NSDictionary *command = @{@"type": @"status"};
 NSData *input = [NSJSONSerialization dataWithJSONObject:command options:0 error:NULL];
 QuillBuffer buffer = quill_execute(handle, input.bytes, input.length);
 NSData *output = [NSData dataWithBytes:buffer.data length:buffer.len];
 quill_buffer_free(buffer);
 NSDictionary *response = [NSJSONSerialization JSONObjectWithData:output options:0 error:NULL];
+quill_destroy(handle);
 ```
 
-响应的 `ok` 表示命令本身是否有效，`actions` 是本次状态转换返回的有序动作，`data` 用于预留的请求、会话/配置快照等查询结果。命令失败时返回 `error`；终止本轮的失败通过 `turn_finished.error` 返回。可恢复的工具错误会进入下一次模型请求。所有 JSON buffer 由 Rust 分配，需要使用 `quill_buffer_free` 归还（原始地址和长度，恰好一次）。输入字节仅在同步调用期间借用，返回内容应由 OC 复制或在释放之前解码。`quill_version()` 返回静态版本字符串，无需释放。
+响应的 `ok` 表示命令是否成功处理，`actions` 是本次状态转换返回的有序动作，`data` 用于预留的请求、会话/配置快照等查询结果。命令失败时返回 `error`；终止本轮的失败通过 `turn_finished.error` 返回。可恢复的工具错误会进入下一次模型请求。所有 JSON buffer 由 Rust 分配，需要使用 `quill_buffer_free` 归还（原始地址和长度，恰好一次）。输入字节仅在同步调用期间借用，返回内容应由 OC 复制或在释放之前解码。`quill_version()` 返回静态版本字符串，无需释放。
 
 一个 handle 可由主线程或独立串行队列持有。每个 handle 同时只允许一个运行或回放；回调先切回该队列再调用 `quill_execute`。宿主执行返回的动作，并把对应操作 ID 绑定到实际的异步请求、工具任务或定时器。销毁前先取消当前运行并停止或隔离后续回调，然后 `quill_destroy(handle)`。独立 handle 可以分别运行。
 
 ## 会话和模型执行
+
+下图以模型直接回答为例，展示如何预留轮次和提交历史。启用上下文预算时，`generate` 前先完成计量。多步工具执行见[架构文档](../ARCHITECTURE.md#一轮执行的数据流)。
 
 ```mermaid
 sequenceDiagram
@@ -183,17 +186,17 @@ Quill 启动 `http` 动作后，宿主使用 `request.method`、`url`、`headers
 | `NLTurnOperation` | 根据操作 ID 取消宿主任务，使用 turnId/replayId 请求取消 |
 | `NLLanguageModel`、Qwen、DeepSeek Adapter | 宿主现有模型接口驱动 `generate` 与 `measure_context`，发送草稿、回复和实测 Token |
 | `NLExternalTool` | 将 descriptor 注册到 `replace_tools`，宿主执行原有 handler |
-| `NLMCPClient`、`NLMCPToolProvider` | Rust `Runtime` 和 `McpClient`；OC 提供 NSURLSession 传输 |
+| `NLMCPClient`、`NLMCPToolProvider` | NavLink 继续使用 OC 的 MCP 提供器，将发现的工具通过 `replace_tools` 交给 Quill。使用 Quill 自带的 MCP Client 时，由 Rust 处理协议，宿主执行 `http` 动作 |
 | `NLMCPServerStore`、`NLNaviConversationStore` | 导入导出服务器与会话快照，采用原 App 的持久化 |
 | UI、攻略和 BLE 设备工具 | 现有宿主逻辑，通过同一模型/工具接口接入 |
 
-NavLink 后续升级桥接时可先保持旧 `start`，接通新动作后按轮启用计量和事件，再验证两种 Harness 共用会话记录及预算明细。
+桥接支持新动作后，在开轮时显式启用计量和事件。NavLink 可以使用同一份会话记录切换两个 Harness，对照核对工具活动、历史连续性和预算明细。
 
 ## v0.4.0 验证记录
 
 - 22 项 Rust 集成测试和 Clippy 通过，涵盖工具失败回传、事件、预算计量、C ABI 和 OC v2 快照切换。
 - macOS Objective-C 示例的默认模式和 `--v04` 模式均通过。`--v04 --live` 成功调用 Open-Meteo MCP，收到工具生命周期事件及预算明细。示例通过固定规则计量，真实模型计量留到宿主接入时验证。
-- iOS 真机 arm64 和 Apple Silicon 模拟器 arm64 的静态库及 XCFramework 均已生成。Objective-C 示例已分别链接。NavLink 桥接升级与设备运行验收留到后续接入。
+- iOS 真机 arm64 和 Apple Silicon 模拟器 arm64 的静态库及 XCFramework 均已生成。Objective-C 示例已分别链接。此记录覆盖独立库构建与链接。NavLink 设备验收由宿主项目记录。
 
 ## v0.3.0 验证记录
 
