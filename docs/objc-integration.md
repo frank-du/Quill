@@ -1,4 +1,4 @@
-# Quill v0.3 Objective-C / iOS 接入指南
+# Quill v0.4 Objective-C / iOS 接入指南
 
 Quill 是宿主驱动的原生库。Rust API 使用 `Harness`、`Runtime` 和 `Session`，C ABI 将同一套状态机暴露为同步的 JSON 命令与动作。OC 调用 C ABI 时，每次调用只推进当前状态；宿主可继续使用异步模型、工具以及 NSURLSession。
 
@@ -15,11 +15,14 @@ xcrun clang -fobjc-arc -Iinclude examples/objc_host.m \
   -o target/objc_host
 target/objc_host
 
+# 使用 v0.4 上下文计量、工具错误回传及运行事件
+target/objc_host --v04
+
 # 可选，公开 Open-Meteo MCP 城市查询（需要联网）
 target/objc_host --live
 ```
 
-示例文件 [`examples/objc_host.m`](../examples/objc_host.m) 使用 Foundation、C ABI、确定性假模型和宿主工具。默认运行验证两轮对话及历史提交；`--live` 使用 NSURLSession 传输，验证真实 MCP 握手、工具发现、工具调用与结构化结果。模型回复由示例脚本决定，实际模型适配由 App 提供。
+示例文件 [`examples/objc_host.m`](../examples/objc_host.m) 使用 Foundation、C ABI、确定性假模型和宿主工具。默认运行验证两轮对话及历史提交；`--live` 使用 NSURLSession 传输，验证真实 MCP 握手、工具发现、工具调用与结构化结果。`--v04` 还会令模型先提交一次无效工具参数、接收错误并修正，然后显示工具事件和最终预算。示例的模型回复及计量由确定性逻辑提供，实际模型适配由 App 提供。
 
 在安装了 Xcode 的 macOS 上可构建 iOS XCFramework：
 
@@ -44,7 +47,7 @@ quill_buffer_free(buffer);
 NSDictionary *response = [NSJSONSerialization JSONObjectWithData:output options:0 error:NULL];
 ```
 
-响应的 `ok` 表示命令本身是否有效，`actions` 是本次状态转换返回的有序动作，`data` 用于预留的请求、会话/配置快照等查询结果。命令失败时返回 `error`；执行中模型或工具失败会通过 `turn_finished.error` 返回。所有 JSON buffer 由 Rust 分配，需要使用 `quill_buffer_free` 归还（原始地址和长度，恰好一次）。输入字节仅在同步调用期间借用，返回内容应由 OC 复制或在释放之前解码。`quill_version()` 返回静态版本字符串，无需释放。
+响应的 `ok` 表示命令本身是否有效，`actions` 是本次状态转换返回的有序动作，`data` 用于预留的请求、会话/配置快照等查询结果。命令失败时返回 `error`；终止本轮的失败通过 `turn_finished.error` 返回。可恢复的工具错误会进入下一次模型请求。所有 JSON buffer 由 Rust 分配，需要使用 `quill_buffer_free` 归还（原始地址和长度，恰好一次）。输入字节仅在同步调用期间借用，返回内容应由 OC 复制或在释放之前解码。`quill_version()` 返回静态版本字符串，无需释放。
 
 一个 handle 可由主线程或独立串行队列持有。每个 handle 同时只允许一个运行或回放；回调先切回该队列再调用 `quill_execute`。宿主执行返回的动作，并把对应操作 ID 绑定到实际的异步请求、工具任务或定时器。销毁前先取消当前运行并停止或隔离后续回调，然后 `quill_destroy(handle)`。独立 handle 可以分别运行。
 
@@ -88,6 +91,33 @@ sequenceDiagram
 
 普通回答使用 `reply: {"text":"..."}`，流式 `model_partial` 传入完整草稿快照。模型或本地工具完成时必须提供二选一的成功数据或 `error` 对象（`kind` 和 `message`）。错误类型见 [`src/error.rs`](../src/error.rs)，宿主可以映射到 `NSError`。`replay` 仅调用模型，返回 `replay_finished`；宿主不得派发该回复建议的工具。
 
+## 启用 v0.4 能力
+
+可恢复的工具失败按原 `toolCallId` 回传。`tool_call` 消息之后的 `tool` 消息包含以下 `data`。无效参数、未开放工具、执行失败和无效结果分别使用 `invalid_arguments`、`tool_unavailable`、`tool_failed` 和 `invalid_tool_result`。这些尝试计入工具预算。
+
+```json
+{"isError": true, "error": {"code": "invalid_arguments", "message": "Tool arguments do not match the parameter schema."}}
+```
+
+`tool_completed.error.kind` 为 `cancelled` 或 `tool_timeout` 时结束本轮。宿主可以把原生取消及超时映射到这两个错误类型。其他执行错误使用固定的错误摘要给模型，内部错误详情可由宿主在诊断日志中处理。显式返回的业务及 MCP 结果仍由对应工具定义。
+
+新动作由 `start.options` 按轮显式启用。已有 NaviLink 桥接可以沿用 `start` 的原始结构，接入新动作后再传选项。
+
+```json
+{
+  "type": "start",
+  "request": {"sessionId": "会话 ID", "turnId": "轮次 ID", "history": [], "input": "查找路线", "toolNames": ["route_minutes"]},
+  "options": {
+    "turnEvents": true,
+    "contextBudget": {"contextTokens": 4096, "reservedOutputTokens": 512, "usesEstimatedInput": false}
+  }
+}
+```
+
+- `turnEvents` 开启后，`turn_event.event` 提供 `kind`、`sessionId`、`turnId`、`toolCallId`、`toolName`。实际派发的工具依次收到 `tool_started` 和一个结束事件（`tool_succeeded`、`tool_failed`、`tool_timed_out` 或 `tool_cancelled`）。事件独立于诊断日志。
+- `contextBudget` 开启后，宿主对 `measure_context.request` 使用与 `generate` 一致的输入格式计量，其中 `currentTurnMessageCount` 标出请求尾部属于本轮的消息数。用 `context_measured` 返回 `inputTokens`、`exceedsLimit: true` 或 `error`，三者选一。候选包含的完整历史轮次越多，适配器计数应当不减少。`cancel_operation` 同样适用于计量任务。
+- 生成结束后可通过 `model_completed.actualInputTokens` 上报实测值。`turn_finished.result.finalContextBudget` 包含实际或估算输入、输出预留及留存历史轮次。NavLink 可以按 `turnId` 将明细保存到会话文件的 `contextBudgets` 字段。使用 `session_restore` / `session_snapshot` 时，宿主负责单独保留并合并此字段；Quill 快照继续包含版本、会话 ID 和历史。
+
 ## 命令一览
 
 除 `type` 外，字段名采用 camelCase。带可选字段的命令可省略该字段；数据结构见公开 Rust 类型及测试。
@@ -101,9 +131,10 @@ sequenceDiagram
 | `session_restore` | `snapshot` | session 快照 |
 | `session_begin` | `input` | TurnRequest |
 | `session_commit` / `session_discard` | `result` / `turnId` | session 快照 / 是否丢弃 |
-| `start` | `request`（TurnRequest） | 执行动作 |
+| `start` | `request`（TurnRequest），可选 `options`（`turnEvents`、`contextBudget`） | 执行动作 |
 | `model_partial` | `operationId`, `text` | 草稿动作 |
-| `model_completed` | `operationId`, `reply` 或 `error`, 可选 `diagnostics` | 继续执行或完成 |
+| `model_completed` | `operationId`, `reply` 或 `error`, 可选 `diagnostics`、`actualInputTokens` | 继续执行或完成 |
+| `context_measured` | `operationId`，`inputTokens`、`exceedsLimit: true` 或 `error` | 继续计量、执行生成或完成 |
 | `tool_completed` | `operationId`, `data` 或 `error` | 继续执行或完成 |
 | `cancel` | `runId`（turnId、replayId 或 discoveryId） | 取消与完成动作 |
 | `timeout` | `operationId` | 超时处理动作 |
@@ -120,12 +151,14 @@ sequenceDiagram
 
 | 动作 `type` | 宿主职责 |
 | --- | --- |
+| `measure_context` | 计量 `request` 的完整输入，通过 `operationId` 发送计量结果 |
 | `generate` | 将 `request` 传给当前模型，以 `operationId` 交回草稿/完成 |
 | `execute_tool` | 按 `call.name` 执行宿主工具，传入 `call.arguments` 与原始 `request`；安排 `timeoutMs` 定时器，在工具完成时取消计时 |
 | `partial` / `replay_partial` | 根据 `turnId` / `replayId` 更新草稿 |
-| `cancel_operation` | 根据 `operationId` 停止实际模型、工具或 HTTP 任务；迟到回调无需继续处理 |
+| `cancel_operation` | 根据 `operationId` 停止实际计量、模型、工具或 HTTP 任务；迟到回调无需继续处理 |
 | `schedule_timeout` / `cancel_timer` | 按 `operationId` 创建/取消 `timeoutMs` 一次性定时器，发生超时时发送 `timeout` |
 | `http` | 启动 `request` 描述的 HTTP 请求；`DELETE` 为尽力结束服务端会话的请求，回调可以被 Quill 忽略 |
+| `turn_event` | 按会话、轮次及工具调用 ID 投递实时工具事件 |
 | `log` | `event` 为结构化日志；由宿主决定记录的位置和保存周期 |
 | `turn_finished` | 根据 `result` 或 `error` 更新界面，提交或丢弃会话预留 |
 | `replay_finished` | 返回模型 `reply` 或 `error` |
@@ -148,13 +181,19 @@ Quill 启动 `http` 动作后，宿主使用 `request.method`、`url`、`headers
 | `NLNativeHarness` | C handle 与 `start`、`model_completed`、`tool_completed`、`cancel`、`replay` 等命令 |
 | `NLHarnessSession` | `session_begin`、`session_commit`、`session_discard` 及历史快照；保留准备和结果整理 Block |
 | `NLTurnOperation` | 根据操作 ID 取消宿主任务，使用 turnId/replayId 请求取消 |
-| `NLLanguageModel`、Qwen、DeepSeek Adapter | 宿主现有模型生成接口，接收 `generate` 的快照并发送草稿和回复 |
+| `NLLanguageModel`、Qwen、DeepSeek Adapter | 宿主现有模型接口驱动 `generate` 与 `measure_context`，发送草稿、回复和实测 Token |
 | `NLExternalTool` | 将 descriptor 注册到 `replace_tools`，宿主执行原有 handler |
 | `NLMCPClient`、`NLMCPToolProvider` | Rust `Runtime` 和 `McpClient`；OC 提供 NSURLSession 传输 |
 | `NLMCPServerStore`、`NLNaviConversationStore` | 导入导出服务器与会话快照，采用原 App 的持久化 |
 | UI、攻略和 BLE 设备工具 | 现有宿主逻辑，通过同一模型/工具接口接入 |
 
-建议先编译一个空的 OC 宿主 target 调用 `quill_version()`，再逐步接通模型回调、会话持久化、本地工具和远程 MCP 工具，最后验证 UI 流式输出与取消。
+NavLink 后续升级桥接时可先保持旧 `start`，接通新动作后按轮启用计量和事件，再验证两种 Harness 共用会话记录及预算明细。
+
+## v0.4.0 验证记录
+
+- 22 项 Rust 集成测试和 Clippy 通过，涵盖工具失败回传、事件、预算计量、C ABI 和 OC v2 快照切换。
+- macOS Objective-C 示例的默认模式和 `--v04` 模式均通过。`--v04 --live` 成功调用 Open-Meteo MCP，收到工具生命周期事件及预算明细。示例通过固定规则计量，真实模型计量留到宿主接入时验证。
+- iOS 真机 arm64 和 Apple Silicon 模拟器 arm64 的静态库及 XCFramework 均已生成。Objective-C 示例已分别链接。NavLink 桥接升级与设备运行验收留到后续接入。
 
 ## v0.3.0 验证记录
 

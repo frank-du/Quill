@@ -1,6 +1,6 @@
 [package]
 name = "quill"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 license = "MIT"
 description = "A native, host-driven agent harness for mobile and edge devices"

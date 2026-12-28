@@ -178,3 +178,70 @@ fn v04_c_abi_context_measurement_reports_actual_input_tokens() {
         quill_destroy(handle);
     }
 }
+
+#[test]
+fn oc_v2_snapshots_can_switch_sessions_with_host_budget_sidecar() {
+    const A: &str = "32C51FD3-BC6F-4587-8811-68D5131E43B3";
+    const B: &str = "23142898-BB95-4B13-A23F-F8BA5075DCA4";
+    const TURN: &str = "21112CA8-9D38-4552-8D22-BCCF3D80C4A2";
+    let handle = quill_create();
+    assert!(!handle.is_null());
+    // NavLink stores runtime budget details alongside, keyed by turn ID. The
+    // host retains this alongside the history it submits to Quill.
+    let mut oc_a = json!({"version":2,"sessionId":A,"history":[
+        {"messageId":"m1","turnId":TURN,"role":"user","text":"Weather?"},
+        {"messageId":"m2","turnId":TURN,"role":"tool_call","toolCallId":"t1","name":"weather","arguments":{"city":"test"}},
+        {"messageId":"m3","turnId":TURN,"role":"tool","toolCallId":"t1","name":"weather","data":{"forecast":"clear"}},
+        {"messageId":"m4","turnId":TURN,"role":"assistant","text":"Clear"}
+    ],"contextBudgets":{(TURN):{"contextTokens":4096,"reservedOutputTokens":512,"inputTokens":68,"historyTurnsRetained":0,"historyTurnsAvailable":0}}});
+    let budget_file_data = oc_a
+        .as_object_mut()
+        .unwrap()
+        .remove("contextBudgets")
+        .unwrap();
+    let result = command(handle, json!({"type":"session_restore","snapshot":oc_a}));
+    assert_eq!(result["data"], oc_a);
+    let abandoned =
+        command(handle, json!({"type":"session_begin","input":"Follow up"}))["data"].clone();
+    assert_eq!(abandoned["history"], oc_a["history"]);
+    assert_eq!(
+        command(
+            handle,
+            json!({"type":"session_discard","turnId":abandoned["turnId"]})
+        )["data"],
+        true
+    );
+    let other = json!({"version":2,"sessionId":B,"history":[]});
+    assert_eq!(
+        command(handle, json!({"type":"session_restore","snapshot":other}))["data"],
+        other
+    );
+    let request = command(
+        handle,
+        json!({"type":"session_begin","input":"Different session"}),
+    )["data"]
+        .clone();
+    let start = command(handle, json!({"type":"start","request":request}));
+    assert!(start["actions"][0]["request"]["messages"]
+        .as_array()
+        .is_some_and(|msgs| msgs.len() == 1));
+    let result = command(
+        handle,
+        json!({"type":"model_completed","operationId":start["actions"][0]["operationId"],"reply":{"text":"New answer"}}),
+    );
+    let committed = command(
+        handle,
+        json!({"type":"session_commit","result":result["actions"][0]["result"]}),
+    );
+    assert_eq!(committed["data"]["sessionId"], B);
+    assert_eq!(committed["data"]["history"].as_array().unwrap().len(), 2);
+    let restored = command(handle, json!({"type":"session_restore","snapshot":oc_a}));
+    let mut saved_again = restored["data"].clone();
+    saved_again["contextBudgets"] = budget_file_data.clone();
+    assert_eq!(saved_again["history"], oc_a["history"]);
+    assert_eq!(saved_again["contextBudgets"][TURN]["inputTokens"], 68);
+    assert_eq!(saved_again["sessionId"], A);
+    unsafe {
+        quill_destroy(handle);
+    }
+}

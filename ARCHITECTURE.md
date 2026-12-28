@@ -1,6 +1,6 @@
 # Quill 架构
 
-当前版本为 v0.3.0。Quill 是可嵌入的 Rust Agent Harness，由宿主驱动异步执行，提供 Rust API 和 C ABI。开发阶段及验收标准见[路线图](ROADMAP.md)，迁移决策见 [NativeHarness 迁移设计](docs/native-harness-migration.md)。
+当前版本为 v0.4.0。Quill 是可嵌入的 Rust Agent Harness，由宿主驱动异步执行，提供 Rust API 和 C ABI。开发阶段及验收标准见[路线图](ROADMAP.md)，迁移决策见 [NativeHarness 迁移设计](docs/native-harness-migration.md)与 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
 
 ## 系统边界
 
@@ -15,7 +15,8 @@ flowchart LR
         Agent --> Registry[Tool Registry]
         Runtime --> MCP[MCP Client]
         Store[MCP Store] --> Runtime
-        Agent --> Logs[诊断与回放]
+        Agent --> Context[上下文选择]
+        Agent --> Logs[运行事件、诊断与回放]
     end
     Runtime --> Model[宿主模型适配器]
     Runtime --> Tool[宿主业务工具]
@@ -31,6 +32,7 @@ flowchart LR
 | --- | --- |
 | `message` / `model` | `TurnRequest`、`TurnResult`、`ModelRequest`、`ModelReply`。OC 兼容 JSON 和快照 |
 | `agent` | `Harness`，执行单轮 Agent Loop、模型回放、通过 ID 匹配回调、工具次数及超时 |
+| `context` | `ContextBudget`、`ContextBudgetReport`。通过宿主计量选取完整历史轮次 |
 | `tool` | `ToolDescriptor`、`ToolCall`、注册表、常用 JSON Schema 参数校验 |
 | `session` | `Session`，保留已提交的历史、预留一轮、提交或丢弃。快照可导入导出 |
 | `diagnostics` / `error` | JSON 日志和结构化错误；宿主可选择记录、显示和保存 |
@@ -69,6 +71,14 @@ sequenceDiagram
 `Harness` 每轮只允许一个待完成的模型或工具操作。每次调用都具有独立的操作 ID，宿主在同一执行队列上交回事件。到达预算时，下一次模型请求的工具列表为空，允许模型给出最终回答。如果模型继续请求工具，返回执行上限错误。默认每轮最多 4 次工具调用，工具超时为 30 秒。取消立即结束等待并返回取消动作；宿主停止实际 I/O。迟到的完成、草稿和超时事件由 ID 匹配忽略。
 
 Session 的工作消息在 Harness 中独立持有。宿主收到成功的 `TurnResult` 后可整理或拒绝结果，调用 `commit` 时才更新历史。失败或取消则调用 `discard`，这会释放会话的待执行状态。工具产生的外部副作用由工具实现管理。OC v1/v2 会话快照兼容，恢复时补齐缺失的消息及轮次 ID，保留宿主消息元数据。
+
+## 工具错误、事件与上下文预算
+
+具备有效关联 ID 的工具失败占用一次预算，其调用与结构化错误结果成对写入工作消息。模型可以修正参数、换工具或直接回答。实际派发的工具可通过 `RunOptions.turn_events` 产生独立于日志的 `TurnEvent`，按 `sessionId`、`turnId` 和 `toolCallId` 关联。超时、取消和无法关联的调用依旧终止本轮。
+
+`RunOptions.context_budget` 启用预算后，`Harness` 在每次生成前发布 `MeasureContext` 动作。宿主按本次适配器的实际输入格式计量，并通过 `context_measured` 返回。`context` 模块按完整历史轮次筛选候选，保留本轮用户消息和工具对，最终以 `Generate` 提交满足预算的候选。计量和生成各用独立操作 ID。宿主取消时收到当前计量或生成的取消动作。
+
+预算只作用于模型请求，持久化历史保留完整内容。成功结果的 `finalContextBudget` 描述最终回答对应的模型调用，宿主可以关联轮次并保存在自己的会话库。每个 `Session` 继续管理一段对话，NavLink 负责选择、存储及迁移多个会话。
 
 ## MCP
 

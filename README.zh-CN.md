@@ -43,7 +43,7 @@ Quill 是一个开源学习项目，探索如何构建 Agent 运行时、如何�
 
 ## 架构
 
-下图展示目标架构。当前模块边界见[架构文档](ARCHITECTURE.md)，v0.1–v0.3 的实现决策见[迁移设计](docs/native-harness-migration.md)。
+下图展示目标架构。当前模块边界见[架构文档](ARCHITECTURE.md)，v0.1–v0.3 的实现决策见[迁移设计](docs/native-harness-migration.md)，本次更新见 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
 
 ```mermaid
 flowchart TD
@@ -74,7 +74,7 @@ cargo run --example basic_agent
 cargo test --locked
 ```
 
-Quill v0.3.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具和 HTTP 请求由宿主驱动。Objective-C 与 iOS 的使用方式见[原生接入指南](docs/objc-integration.md)及 [C 头文件](include/quill.h)。
+Quill v0.4.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具和 HTTP 请求由宿主驱动。Objective-C 与 iOS 的使用方式见[原生接入指南](docs/objc-integration.md)及 [C 头文件](include/quill.h)。
 
 ## 路线图
 
@@ -88,11 +88,12 @@ Quill v0.3.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具
 - [x] 工具调用与注册
 - [x] Agent 执行循环
 - [x] 取消、执行预算与超时
+- [x] 可恢复的工具错误和可选运行事件
 
 ### 上下文与记忆
 
-- [ ] 上下文管理
-- [ ] Token 预算与上下文压缩
+- [x] 完整轮次筛选与宿主计量的 Token 预算
+- [ ] 上下文压缩
 - [x] 会话历史与快照恢复
 - [ ] 记忆持久化
 - [ ] RAG 集成
@@ -128,7 +129,7 @@ Quill v0.3.0 提供 Rust `Harness` / `Runtime` 接口及 C ABI。模型、工具
 
 Quill 处于早期开发阶段，架构、API 和路线图可能调整。
 
-当前版本为 **v0.3.0**。已通过 Rust 集成测试、macOS Objective-C 示例和公开 MCP 真实调用验证，iOS 真机与 Apple Silicon 模拟器的静态库已构建通过。NavLink 应用接入待完成。参见[开发约定](AGENTS.md)和[变更记录](CHANGELOG.md)。
+当前版本为 **v0.4.0**。独立库已通过 Rust 集成测试、macOS Objective-C 示例，以及 iOS 真机和 Apple Silicon 模拟器构建。NavLink v0.4 桥接升级和真机验收留待接入阶段。参见[开发约定](AGENTS.md)和[变更记录](CHANGELOG.md)。
 
 ## 许可证
 

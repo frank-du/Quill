@@ -6,6 +6,7 @@
 @interface DemoHost : NSObject <NSURLSessionDataDelegate>
 @property(nonatomic) QuillHandle *quill;
 @property(nonatomic) BOOL live;
+@property(nonatomic) BOOL budgeted;
 @property(nonatomic) BOOL finished;
 @property(nonatomic) BOOL success;
 @property(nonatomic) NSString *turnID;
@@ -60,7 +61,23 @@
     if (!request) return;
     self.turnID = request[@"turnId"];
     request[@"toolNames"] = self.live ? @[] : @[@"route_minutes"];
-    [self send:@{@"type":@"start", @"request":request}];
+    NSMutableDictionary *command = [@{@"type":@"start", @"request":request} mutableCopy];
+    if (self.budgeted) {
+        command[@"options"] = @{@"turnEvents":@YES, @"contextBudget":@{
+            @"contextTokens":@256, @"reservedOutputTokens":@40, @"usesEstimatedInput":@YES}};
+    }
+    [self send:command];
+}
+
+// The fake model has a deterministic count. Real adapters count the exact
+// formatted input, including tool descriptors and prompt template overhead.
+static NSUInteger DemoInputTokens(NSDictionary *request) {
+    return [request[@"messages"] count] * 20 + [request[@"tools"] count] * 5;
+}
+
+static NSDictionary *RouteCall(NSDictionary *arguments) {
+    return @{@"text":@"", @"toolCall":@{@"toolCallId":NSUUID.UUID.UUIDString,
+        @"name":@"route_minutes", @"arguments":arguments}};
 }
 
 - (void)generate:(NSDictionary *)action {
@@ -75,6 +92,9 @@
             self.success = ![data[@"isError"] boolValue] && (data[@"structuredContent"] || [data[@"content"] count]);
             if (!self.success) fprintf(stderr, "Remote tool error: %s\n", data.description.UTF8String);
             reply = @{@"text":self.success ? @"Remote tool returned weather location data." : @"Remote MCP call failed."};
+        } else if ([data[@"error"][@"code"] isEqual:@"invalid_arguments"]) {
+            printf("Model received invalid_arguments and retried.\n");
+            reply = RouteCall(@{@"route":@"viewpoint"});
         } else {
             self.success = [data[@"minutes"] isEqual:@25];
             reply = @{@"text":@"The route takes 25 minutes."};
@@ -90,10 +110,12 @@
         self.success = [[messages valueForKey:@"role"] containsObject:@"tool"];
         reply = @{@"text":@"We discussed a 25-minute route."};
     } else {
-        reply = @{@"text":@"", @"toolCall":@{@"toolCallId":NSUUID.UUID.UUIDString,@"name":@"route_minutes",@"arguments":@{@"route":@"viewpoint"}}};
+        reply = RouteCall(self.budgeted ? @{} : @{@"route":@"viewpoint"});
     }
     [self send:@{@"type":@"model_partial",@"operationId":operation,@"text":@"Thinking…"}];
-    [self send:@{@"type":@"model_completed",@"operationId":operation,@"reply":reply}];
+    NSMutableDictionary *completion = [@{@"type":@"model_completed",@"operationId":operation,@"reply":reply} mutableCopy];
+    if (self.budgeted) completion[@"actualInputTokens"] = @(DemoInputTokens(request));
+    [self send:completion];
 }
 
 - (void)cancelTimer:(NSString *)operation {
@@ -129,7 +151,13 @@
     for (NSDictionary *action in actions) {
         NSString *kind = action[@"type"];
         if ([kind isEqual:@"generate"]) [self generate:action];
-        else if ([kind isEqual:@"execute_tool"]) {
+        else if ([kind isEqual:@"measure_context"]) {
+            [self send:@{@"type":@"context_measured", @"operationId":action[@"operationId"],
+                @"inputTokens":@(DemoInputTokens(action[@"request"]))}];
+        } else if ([kind isEqual:@"turn_event"]) {
+            NSDictionary *event = action[@"event"];
+            printf("%s %s\n", [event[@"kind"] UTF8String], [event[@"toolName"] UTF8String]);
+        } else if ([kind isEqual:@"execute_tool"]) {
             NSString *operation = action[@"operationId"];
             // This local tool immediately finishes. A slow tool would schedule
             // action.timeoutMs, then cancel its timer when the callback arrives.
@@ -148,6 +176,14 @@
             NSDictionary *result = action[@"result"];
             if ([result isKindOfClass:NSDictionary.class]) {
                 printf("Answer: %s\n", [result[@"answer"] UTF8String]);
+                if (self.budgeted) {
+                    NSDictionary *budget = result[@"finalContextBudget"];
+                    self.success = self.success && budget[@"inputTokens"] && budget[@"estimatedInputTokens"];
+                    printf("Context: %lu input tokens, %lu/%lu history turns\n",
+                        (unsigned long)[budget[@"inputTokens"] unsignedIntegerValue],
+                        (unsigned long)[budget[@"historyTurnsRetained"] unsignedIntegerValue],
+                        (unsigned long)[budget[@"historyTurnsAvailable"] unsignedIntegerValue]);
+                }
                 [self command:@{@"type":@"session_commit",@"result":result}];
             } else {
                 self.success = NO;
@@ -212,8 +248,17 @@ int main(int argc, const char *argv[]) {
         printf("Quill %s\n",quill_version());
         DemoHost *host = [DemoHost new];
         if (!host.quill) return 1;
-        host.live = argc > 1 && strcmp(argv[1], "--live") == 0;
-        [host command:@{@"type":@"configure",@"config":@{@"loggingEnabled":@YES}}];
+        for (int i = 1; i < argc; i++) {
+            if (strcmp(argv[i], "--live") == 0) host.live = YES;
+            else if (strcmp(argv[i], "--v04") == 0) host.budgeted = YES;
+        }
+        NSNumber *loggingEnabled = host.budgeted ? @NO : @YES;
+        NSDictionary *configuration = [host command:@{@"type":@"configure",@"config":@{@"loggingEnabled":loggingEnabled}}];
+        if (![configuration[@"ok"] boolValue]) {
+            [host.network invalidateAndCancel];
+            quill_destroy(host.quill);
+            return 1;
+        }
         if (host.live) {
             NSDictionary *server = [host command:@{@"type":@"mcp_add",@"name":@"Open-Meteo",@"endpoint":@"https://open-meteo.caseyjhand.com/mcp"}][@"data"];
             [host command:@{@"type":@"mcp_select",@"serverId":server[@"serverId"],@"toolNames":@[@"openmeteo_search_locations"]}];
@@ -226,7 +271,7 @@ int main(int argc, const char *argv[]) {
             [host start:@"What was the previous result?"];
             passed = Wait(host);
             NSArray *history = [host command:@{@"type":@"session_snapshot"}][@"data"][@"history"];
-            passed = passed && history.count == 6;
+            passed = passed && history.count == (host.budgeted ? 8 : 6);
         }
         // Give a best-effort MCP DELETE request time to complete before teardown.
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
