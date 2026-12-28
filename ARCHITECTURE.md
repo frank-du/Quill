@@ -1,6 +1,6 @@
 # Quill 架构
 
-本文描述 Quill v0.4.0 的实现。开发阶段见[路线图](ROADMAP.md)，版本决策见 [v0.1–v0.3 迁移设计](docs/native-harness-migration.md)和 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
+本文描述 Quill v0.5.0 的实现。Android AAR 中的 `QuillRuntime` 通过 JNI 调用现有 C ABI。Android 宿主使用同一套 JSON 命令和动作协议。参见 [Android 接入指南](docs/android-integration.md)、[路线图](ROADMAP.md)、[v0.1–v0.3 迁移设计](docs/native-harness-migration.md)和 [v0.4 同步设计](docs/v0.4-navilink-sync.md)。
 
 ## 系统边界
 

@@ -1,6 +1,6 @@
 # Quill 开发路线图
 
-Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当前交付版本为 **v0.4.0**，覆盖 Objective-C NativeHarness v0.1–v0.4 的通用运行时能力。
+Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当前源码构建版本为 **v0.5.0**，覆盖 Objective-C NativeHarness v0.1–v0.4 的通用运行时能力，并提供 Android AAR。
 
 ## v0.1 · 基础 Harness（完成）
 
@@ -31,11 +31,17 @@ Quill 以移动端和边缘设备的嵌入需求逐步验证 Agent Harness。当
 - [x] 按模型预算选取完整历史轮次，每次生成前经宿主计量，返回最终预算明细。
 - [x] 验证 OC 会话快照恢复、切换和工具调用关联。会话文件与预算明细由宿主管理。
 
+## v0.5 · Android AAR
+
+- Kotlin 宿主通过 JNI 使用现有 C ABI。首版支持 Android `arm64-v8a`，最低 API 24。
+- 发布流程为同一版本生成 Android AAR、iOS XCFramework 和 macOS arm64 静态库包。
+- 使用独立 Android 宿主和 NaviLink 验证 AAR 接入。验证命令见 [Android 接入指南](docs/android-integration.md)。
+
 ## 后续待评审
 
 1. **NavLink v0.4 验收。** 在 iPhone 上验证模型计量、工具事件、预算明细，以及两种 Harness 切换时的会话连续性。
 2. **长对话与持久化。** 按需求评审上下文压缩及持久化策略。
-3. **更多原生宿主。** 基于真实集成需求评估 Swift/Kotlin 封装、Android SDK、本地推理适配及端云协同。
+3. **更多原生宿主。** 基于真实集成需求评估其他 Android ABI、其他平台的原生包、本地推理适配及端云协同。
 4. **扩展能力。** 评审并行工具、授权、Checkpoint/Resume、Skills、Memory、RAG 接口、可观测性与评测。
 
 内置 Shell、Coding Tools、JavaScript Runtime、Multi-Agent 和 Scheduler 暂无实现计划。

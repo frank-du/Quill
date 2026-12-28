@@ -26,10 +26,46 @@ jobs:
       - name: Run Rust tests
         run: cargo +stable test --locked
 
+  android:
+    name: Build the Android AAR
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the Rust Android target
+        run: rustup toolchain install stable --profile minimal --target aarch64-linux-android
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+      - name: Package the arm64 AAR and build its smoke host
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          tag=''
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          ./scripts/package-android-release.sh "$tag"
+          aar=( "$PWD"/target/release-assets/*/quill-*-android.aar )
+          ./android/gradlew -p android :smoke:assembleRelease "-PquillAar=${aar[0]}"
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 \
+            android/smoke/build/outputs/apk/release/smoke-release.apk
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: quill-android-aar
+          path: target/release-assets/${{ github.ref_name }}/quill-${{ github.ref_name }}-android.aar
+          if-no-files-found: error
+
   release:
-    name: Build Apple packages and draft the release
+    name: Build Apple packages and draft the native release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: test
+    needs: [test, android]
     runs-on: macos-15
     permissions:
       contents: write
@@ -45,6 +81,10 @@ jobs:
           --target aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
       - name: Package iOS and macOS libraries
         run: ./scripts/package-apple-release.sh "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          name: quill-android-aar
+          path: target/release-assets/${{ github.ref_name }}
       - name: Check the macOS C ABI
         run: |
           xcrun clang -fobjc-arc -Iinclude examples/objc_host.m \
@@ -70,4 +110,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" \
             "$version_dir/quill-$GITHUB_REF_NAME-ios.xcframework.zip" \
             "$version_dir/quill-$GITHUB_REF_NAME-macos-arm64.zip" \
+            "$version_dir/quill-$GITHUB_REF_NAME-android.aar" \
             --verify-tag --draft --title "Quill $GITHUB_REF_NAME" --notes-file "$notes"

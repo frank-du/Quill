@@ -1,4 +1,4 @@
-# Quill v0.4 Objective-C / iOS 接入指南
+# Quill Objective-C / iOS 接入指南
 
 Quill 是宿主驱动的原生库。Rust API 使用 `Harness`、`Runtime` 和 `Session`，C ABI 将同一套状态机暴露为同步的 JSON 命令与动作。OC 调用 C ABI 时，每次调用只推进当前状态；宿主可继续使用异步模型、工具以及 NSURLSession。
 
@@ -36,20 +36,20 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 ## 发布 Apple 构建产物
 
-GitHub Actions 在 PR 和 `main` 的推送上运行 Linux 与 Windows 测试。将工作流合入 `main` 后，从检出的发布提交创建和推送版本 tag。`Cargo.toml` 和 `CHANGELOG.md` 应包含对应版本。
+GitHub Actions 在 PR 和 `main` 的推送上运行 Linux 与 Windows 测试，并构建 Android AAR。将工作流合入 `main` 后，从检出的发布提交创建和推送版本 tag。`Cargo.toml` 和 `CHANGELOG.md` 应包含对应版本。
 
 ```sh
-git tag -a v0.4.0 -m 'Quill v0.4.0'
-git push origin v0.4.0
+git tag -a v0.5.0 -m 'Quill v0.5.0'
+git push origin v0.5.0
 ```
 
-tag 触发测试及 macOS arm64 打包。测试、打包和 Objective-C 示例验证通过后，工作流将 iOS XCFramework 与 macOS arm64 静态库两个 ZIP 加入 GitHub Release 草稿。在仓库的 Releases 页面核对附件后即可发布。
+tag 触发测试及三份原生包的构建。测试、打包和 Objective-C 示例验证通过后，工作流将 iOS XCFramework、macOS arm64 静态库和 [Android AAR](android-integration.md) 加入 GitHub Release 草稿。在仓库的 Releases 页面核对附件后即可发布。
 
 在安装 Xcode 的 Mac 上也可使用同一份脚本打包。压缩包保存在 `target/release-assets/<tag>/`。
 
 ```sh
 rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
-./scripts/package-apple-release.sh v0.4.0
+./scripts/package-apple-release.sh v0.5.0
 ```
 
 ## C ABI 和生命周期

@@ -1,5 +1,10 @@
 # 变更记录
 
+## v0.5.0
+
+- 增加 Android AAR，支持 `arm64-v8a` 和 API 24 及以上。Kotlin 接口经 JNI 调用现有 C ABI，原生库按 16 KB 页大小对齐。
+- 发布流程构建并检查 AAR，由独立 Android 宿主直接消费发行包。同一版本继续提供 iOS XCFramework 和 macOS arm64 静态库包。
+
 ## v0.4.0
 
 - 可关联的工具错误按原 `toolCallId` 回传模型，失败尝试计入调用预算。取消、超时和无法关联的调用结束本轮。

@@ -23,11 +23,11 @@ designed for mobile and edge devices.
 
 Quill is a Rust library for running AI agent turns inside native apps. It coordinates model requests, tool calls, and conversation history. The host application provides the model adapter, tools, HTTP transport, storage, and UI.
 
-Quill is an open-source learning project focused on embedding agent runtimes in mobile and edge applications. iOS and Android are design targets. The current native build and link checks cover macOS and iOS. The project prioritizes a small dependency footprint. Startup time, memory use, and integration size are measured during device integration.
+Quill is an open-source learning project focused on embedding agent runtimes in mobile and edge applications. Native packages cover iOS, Android arm64, and Apple silicon macOS. The project prioritizes a small dependency footprint. Startup time, memory use, and integration size are measured during device integration.
 
 ## Architecture
 
-The diagram shows the v0.4 integration boundary. Quill advances the turn synchronously and returns actions. The host schedules the work and feeds the responses back to Quill.
+Quill advances the turn synchronously and returns actions. The host schedules the work and feeds the responses back to Quill.
 
 ```mermaid
 flowchart TB
@@ -69,13 +69,14 @@ flowchart TB
 
 See the [architecture guide](ARCHITECTURE.md) for the module relationships and turn sequence, and the [v0.4 sync design](docs/v0.4-navilink-sync.md) for the Objective-C compatibility decisions.
 
-## What v0.4 Supports
+## What v0.5 Supports
 
 - Streaming drafts, multi-step tool calls, cancellation, timeouts, and recoverable tool errors.
 - Session snapshots and whole-turn history selection using token counts supplied by the model adapter.
 - MCP tool discovery and calls over Streamable HTTP, using the host transport.
 - Structured logs, model request replay, and tool lifecycle events that the host enables per turn.
 - A Rust API, a C ABI, and an iOS XCFramework build for arm64 devices and Apple Silicon simulators.
+- An Android AAR for `arm64-v8a` and API 24 or later, with a Kotlin entry point to the same C ABI.
 
 ## Getting Started
 
@@ -86,7 +87,7 @@ cargo run --locked --example basic_agent
 cargo test --locked
 ```
 
-For the Objective-C example, C header, and Xcode build instructions, see the [native integration guide](docs/objc-integration.md).
+For Android, see the [AAR integration guide](docs/android-integration.md). For the Objective-C example, C header, and Xcode build instructions, see the [Apple integration guide](docs/objc-integration.md).
 
 ## Roadmap
 
@@ -103,7 +104,7 @@ NavLink is the first application used to validate Quill with real models and too
 
 ## Development Status
 
-Quill is in early development. The current version is **v0.4.0**. Standalone verification includes Rust tests, the macOS Objective-C example, a live MCP call, and iOS builds and link checks. See the [verification record](docs/objc-integration.md#v040-验证记录), [changelog](CHANGELOG.md), and [collaboration guide](AGENTS.md).
+Quill is in early development. This source tree builds **v0.5.0**. See the [changelog](CHANGELOG.md), [roadmap](ROADMAP.md), and [collaboration guide](AGENTS.md).
 
 ## License
 
