@@ -42,7 +42,9 @@ jobs:
       - name: Install the Rust Android target
         run: rustup toolchain install stable --profile minimal --target aarch64-linux-android
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+        run: >-
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
       - name: Package the arm64 AAR and build its smoke host
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
@@ -112,3 +114,27 @@ jobs:
             "$version_dir/quill-$GITHUB_REF_NAME-macos-arm64.zip" \
             "$version_dir/quill-$GITHUB_REF_NAME-android.aar" \
             --verify-tag --draft --title "Quill $GITHUB_REF_NAME" --notes-file "$notes"
+      - name: Verify uploaded assets on the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq -ce --arg tag "$GITHUB_REF_NAME" '.[] | select(.draft and .tag_name == $tag)')
+          actual=$(jq -r '.assets[] | select(.state == "uploaded" and .size > 0) | .name' \
+            <<< "$draft" | sort)
+          expected=$(printf '%s\n' \
+            "quill-$GITHUB_REF_NAME-android.aar" \
+            "quill-$GITHUB_REF_NAME-ios.xcframework.zip" \
+            "quill-$GITHUB_REF_NAME-macos-arm64.zip" | sort)
+          if [ "$actual" != "$expected" ]; then
+            printf 'Unexpected uploaded draft assets for %s:\n%s\n' "$GITHUB_REF_NAME" "$actual" >&2
+            exit 1
+          fi
+          draft_url=$(jq -er '.html_url' <<< "$draft")
+          {
+            printf '### Verified release draft assets\n\n[Release draft](%s)\n\n' "$draft_url"
+            while IFS= read -r asset; do
+              printf -- '- `%s`\n' "$asset"
+            done <<< "$actual"
+          } >> "$GITHUB_STEP_SUMMARY"
