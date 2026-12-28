@@ -293,7 +293,9 @@ fn cached_remote_connects_lazily_and_rpc_error_becomes_tool_data() {
     let mut runtime = runtime(true);
     let mut session = Session::new();
     let turn = session.begin("weather").unwrap();
-    let ready = runtime.start(turn).unwrap();
+    let ready = runtime
+        .start_with_options(turn, quill::RunOptions { turn_events: true })
+        .unwrap();
     assert!(!ready
         .iter()
         .any(|action| matches!(action, Action::Http { .. })));
@@ -307,6 +309,7 @@ fn cached_remote_connects_lazily_and_rpc_error_becomes_tool_data() {
         )),
         None,
     );
+    assert!(actions.iter().any(|action| matches!(action, Action::TurnEvent { event } if event.kind == quill::TurnEventKind::Started && event.tool_call_id == "one")));
     let after = handshake(&mut runtime, &http(&actions));
     let request = http(&after);
     assert!(runtime
@@ -318,7 +321,9 @@ fn cached_remote_connects_lazily_and_rpc_error_becomes_tool_data() {
         .is_empty());
     let body = json!({"jsonrpc":"2.0","id":request.body.as_ref().unwrap()["id"],"error":{"code":-32603,"message":"server error"}});
     runtime.http_data(&request.operation_id, &serde_json::to_vec(&body).unwrap());
-    let (id, model) = generate(&runtime.http_finished(&request.operation_id));
+    let finished = runtime.http_finished(&request.operation_id);
+    assert!(finished.iter().any(|action| matches!(action, Action::TurnEvent { event } if event.kind == quill::TurnEventKind::Failed && event.tool_call_id == "one")));
+    let (id, model) = generate(&finished);
     assert!(
         matches!(&model.messages.last().unwrap().content,MessageContent::Tool{data,..} if data["isError"]==true&&data["message"]=="server error")
     );

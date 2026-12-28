@@ -1,8 +1,8 @@
 //! C ABI for native hosts. See `include/quill.h` for the lifetime and threading
 //! contract. No Rust references or Rust-allocated strings cross the boundary.
 use crate::{
-    mcp::McpStore, Action, Error, ErrorKind, HarnessConfig, ModelReply, ModelRequest, Runtime,
-    Session, ToolDescriptor, TurnRequest, TurnResult,
+    mcp::McpStore, Action, Error, ErrorKind, HarnessConfig, ModelReply, ModelRequest, RunOptions,
+    Runtime, Session, ToolDescriptor, TurnRequest, TurnResult,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
@@ -53,6 +53,8 @@ enum Command {
     },
     Start {
         request: TurnRequest,
+        #[serde(default)]
+        options: RunOptions,
     },
     ModelPartial {
         operation_id: String,
@@ -195,7 +197,9 @@ impl QuillHandle {
                 self.runtime.replace_tools(tools)?;
                 Reply::actions(Vec::new())
             }
-            Command::Start { request } => Reply::actions(self.runtime.start(request)?),
+            Command::Start { request, options } => {
+                Reply::actions(self.runtime.start_with_options(request, options)?)
+            }
             Command::ModelPartial { operation_id, text } => {
                 Reply::actions(self.runtime.model_partial(&operation_id, text))
             }

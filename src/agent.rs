@@ -29,6 +29,38 @@ impl Default for HarnessConfig {
     }
 }
 
+/// Capabilities the host opts into for one turn.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RunOptions {
+    pub turn_events: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub enum TurnEventKind {
+    #[serde(rename = "tool_started")]
+    Started,
+    #[serde(rename = "tool_succeeded")]
+    Succeeded,
+    #[serde(rename = "tool_failed")]
+    Failed,
+    #[serde(rename = "tool_timed_out")]
+    TimedOut,
+    #[serde(rename = "tool_cancelled")]
+    Cancelled,
+}
+
+/// A lifecycle event for a dispatched tool, independent of diagnostic logs.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnEvent {
+    pub kind: TurnEventKind,
+    pub session_id: String,
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+}
+
 /// The host executes actions on its own scheduler. Operation identifiers
 /// belong to one model, tool or HTTP request, even across turns.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -78,6 +110,9 @@ pub enum Action {
     Log {
         event: LogEvent,
     },
+    TurnEvent {
+        event: TurnEvent,
+    },
     TurnFinished {
         turn_id: String,
         result: Option<TurnResult>,
@@ -96,6 +131,7 @@ struct ActiveTurn {
     tools: Vec<ToolDescriptor>,
     pending: Pending,
     config: HarnessConfig,
+    options: RunOptions,
     model_calls: usize,
     tool_calls: usize,
     tool_call_ids: HashSet<String>,
@@ -131,6 +167,20 @@ struct Replay {
 }
 
 impl ActiveTurn {
+    fn tool_event(&self, actions: &mut Vec<Action>, kind: TurnEventKind, call: &ToolCall) {
+        if self.options.turn_events {
+            actions.push(Action::TurnEvent {
+                event: TurnEvent {
+                    kind,
+                    session_id: self.request.session_id.clone(),
+                    turn_id: self.request.turn_id.clone(),
+                    tool_call_id: call.tool_call_id.clone(),
+                    tool_name: call.name.clone(),
+                },
+            });
+        }
+    }
+
     fn log(&self, actions: &mut Vec<Action>, name: &str, details: impl FnOnce() -> Value) {
         if self.config.logging_enabled {
             emit(
@@ -263,6 +313,14 @@ impl Harness {
     }
 
     pub fn start(&mut self, request: TurnRequest) -> Result<Vec<Action>, Error> {
+        self.start_with_options(request, RunOptions::default())
+    }
+
+    pub fn start_with_options(
+        &mut self,
+        request: TurnRequest,
+        options: RunOptions,
+    ) -> Result<Vec<Action>, Error> {
         self.require_idle()?;
         if request.session_id.is_empty()
             || request.turn_id.is_empty()
@@ -289,6 +347,7 @@ impl Harness {
                 started: Instant::now(),
             },
             config: self.config.clone(),
+            options,
             model_calls: 0,
             tool_calls: 0,
             tool_call_ids: HashSet::new(),
@@ -428,6 +487,7 @@ impl Harness {
             call: call.clone(),
             started: Instant::now(),
         };
+        turn.tool_event(&mut actions, TurnEventKind::Started, &call);
         turn.log(&mut actions, "tool.start", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"arguments":call.arguments}));
         actions.push(Action::ExecuteTool {
             operation_id: id,
@@ -458,10 +518,22 @@ impl Harness {
         let mut actions = Vec::new();
         let data = match result {
             Ok(data) => {
+                let kind = if data.get("isError") == Some(&Value::Bool(true)) {
+                    TurnEventKind::Failed
+                } else {
+                    TurnEventKind::Succeeded
+                };
+                turn.tool_event(&mut actions, kind, call);
                 turn.log(&mut actions, "tool.end", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"data":data,"seconds":started.elapsed().as_secs_f64()}));
                 data
             }
             Err(error) => {
+                let kind = match error.kind {
+                    ErrorKind::Cancelled => TurnEventKind::Cancelled,
+                    ErrorKind::ToolTimeout => TurnEventKind::TimedOut,
+                    _ => TurnEventKind::Failed,
+                };
+                turn.tool_event(&mut actions, kind, call);
                 let terminal = matches!(error.kind, ErrorKind::Cancelled | ErrorKind::ToolTimeout);
                 turn.log(&mut actions, "tool.error", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"message":error.message,"returnedToModel":!terminal}));
                 if terminal {
@@ -499,6 +571,7 @@ impl Harness {
         let mut actions = vec![Action::CancelOperation {
             operation_id: id.clone(),
         }];
+        turn.tool_event(&mut actions, TurnEventKind::TimedOut, call);
         turn.log(&mut actions, "tool.timeout", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"seconds":(turn.config.tool_timeout_ms as f64)/1000.0}));
         actions.extend(self.finish(Err(Error::new(
             ErrorKind::ToolTimeout,
@@ -527,6 +600,7 @@ impl Harness {
         }];
         match &turn.pending {
             Pending::Tool { call, .. } => {
+                turn.tool_event(&mut actions, TurnEventKind::Cancelled, call);
                 turn.log(&mut actions, "tool.cancelled", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id}));
             }
             Pending::Model { started, .. } => turn.log(&mut actions, "model.end", || json!({"step":turn.model_calls,"seconds":started.elapsed().as_secs_f64(),"text":turn.draft,"error":Error::cancelled()})),

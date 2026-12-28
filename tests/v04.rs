@@ -129,3 +129,65 @@ fn dispatched_tool_errors_are_safe_to_show_and_terminal_errors_stop() {
             .is_empty());
     }
 }
+
+#[test]
+fn requested_tool_events_pair_start_and_outcome_without_logs() {
+    use quill::{RunOptions, TurnEventKind};
+    for outcome in [
+        TurnEventKind::Succeeded,
+        TurnEventKind::Failed,
+        TurnEventKind::TimedOut,
+        TurnEventKind::Cancelled,
+    ] {
+        let mut harness = Harness::new(vec![tool()]).unwrap();
+        let mut request = Session::new().begin("Use a tool").unwrap();
+        request.tool_names.push("lookup".into());
+        let turn_id = request.turn_id.clone();
+        let session_id = request.session_id.clone();
+        let actions = harness
+            .start_with_options(request, RunOptions { turn_events: true })
+            .unwrap();
+        let (id, _) = generation(&actions);
+        let rejected = harness.model_completed(id, Ok(call("bad", "lookup", json!({}))));
+        assert!(rejected
+            .iter()
+            .all(|action| !matches!(action, Action::TurnEvent { .. })));
+        let (id, _) = generation(&rejected);
+        let started =
+            harness.model_completed(id, Ok(call("started", "lookup", json!({"key":"A"}))));
+        let id = dispatched(&started);
+        assert!(
+            matches!(started.as_slice(), [Action::TurnEvent { event }, Action::ExecuteTool { .. }]
+            if event.kind == TurnEventKind::Started && event.session_id == session_id && event.turn_id == turn_id
+                && event.tool_call_id == "started" && event.tool_name == "lookup")
+        );
+        let finished = match outcome {
+            TurnEventKind::Succeeded => harness.tool_completed(id, Ok(Default::default())),
+            TurnEventKind::Failed => {
+                harness.tool_completed(id, Err(Error::new(ErrorKind::Tool, "offline")))
+            }
+            TurnEventKind::TimedOut => harness.tool_timeout(id),
+            TurnEventKind::Cancelled => harness.cancel(&turn_id),
+            TurnEventKind::Started => unreachable!(),
+        };
+        let events: Vec<_> = finished
+            .iter()
+            .filter_map(|action| match action {
+                Action::TurnEvent { event } => Some(event),
+                Action::Log { .. } => panic!("logs were not enabled"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events.len(), 1);
+        let event = events[0];
+        assert_eq!(event.kind, outcome);
+        assert_eq!(event.session_id, session_id);
+        assert_eq!(event.turn_id, turn_id);
+        assert_eq!(event.tool_call_id, "started");
+        assert_eq!(event.tool_name, "lookup");
+        assert!(harness
+            .tool_completed(id, Ok(Default::default()))
+            .is_empty());
+        assert!(harness.tool_timeout(id).is_empty());
+    }
+}

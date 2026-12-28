@@ -11,7 +11,7 @@ pub mod runtime;
 pub mod session;
 pub mod tool;
 
-pub use agent::{Action, Harness, HarnessConfig};
+pub use agent::{Action, Harness, HarnessConfig, RunOptions, TurnEvent, TurnEventKind};
 pub use diagnostics::LogEvent;
 pub use error::{Error, ErrorKind};
 pub use message::{Message, MessageContent, TurnContext, TurnRequest, TurnResult};

@@ -4,7 +4,7 @@ use crate::{
     agent::emit,
     mcp::{model_tool_result, McpAction, McpClient, McpResult, McpStore},
     new_id, Action, Error, ErrorKind, Harness, HarnessConfig, LogEvent, ModelReply, ModelRequest,
-    ToolDescriptor, TurnRequest,
+    RunOptions, ToolDescriptor, TurnRequest,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -13,6 +13,7 @@ const DISCOVERY_TIMEOUT_MS: u64 = 5_000;
 
 struct Preparation {
     request: TurnRequest,
+    options: RunOptions,
     pending: HashSet<String>,
     timer_id: String,
 }
@@ -105,6 +106,14 @@ impl Runtime {
     /// Local tool names are the caller's allowlist. Selected MCP tools are added
     /// automatically after cache lookup/discovery, then share the same budget.
     pub fn start(&mut self, request: TurnRequest) -> Result<Vec<Action>, Error> {
+        self.start_with_options(request, RunOptions::default())
+    }
+
+    pub fn start_with_options(
+        &mut self,
+        request: TurnRequest,
+        options: RunOptions,
+    ) -> Result<Vec<Action>, Error> {
         self.idle()?;
         if request.session_id.is_empty()
             || request.turn_id.is_empty()
@@ -127,11 +136,12 @@ impl Runtime {
             turn_id: request.turn_id.clone(),
         });
         if missing.is_empty() {
-            return Ok(self.start_turn(request));
+            return Ok(self.start_turn(request, options));
         }
         let timer_id = new_id();
         self.preparation = Some(Preparation {
             request,
+            options,
             pending: missing.iter().cloned().collect(),
             timer_id: timer_id.clone(),
         });
@@ -150,7 +160,7 @@ impl Runtime {
         Ok(actions)
     }
 
-    fn start_turn(&mut self, mut request: TurnRequest) -> Vec<Action> {
+    fn start_turn(&mut self, mut request: TurnRequest, options: RunOptions) -> Vec<Action> {
         let mut registry = self.local_tools.clone();
         self.routes.clear();
         for server in self.store.servers() {
@@ -172,7 +182,7 @@ impl Runtime {
         match self
             .harness
             .replace_tools(registry)
-            .and_then(|()| self.harness.start(request))
+            .and_then(|()| self.harness.start_with_options(request, options))
         {
             Ok(actions) => self.process_harness(actions),
             Err(error) => self.process_harness(vec![Action::TurnFinished {
@@ -269,7 +279,7 @@ impl Runtime {
             for server_id in prep.pending {
                 actions.extend(self.cancel_client(&server_id));
             }
-            actions.extend(self.start_turn(prep.request));
+            actions.extend(self.start_turn(prep.request, prep.options));
             return actions;
         }
         let actions = self.harness.tool_timeout(id);
@@ -506,7 +516,7 @@ impl Runtime {
                 let mut actions = vec![Action::CancelTimer {
                     operation_id: prep.timer_id,
                 }];
-                actions.extend(self.start_turn(prep.request));
+                actions.extend(self.start_turn(prep.request, prep.options));
                 return actions;
             }
         }

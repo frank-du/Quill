@@ -70,3 +70,64 @@ fn c_abi_session_transaction_and_invalid_commands() {
         quill_destroy(handle);
     }
 }
+
+#[test]
+fn v04_opt_in_actions_and_malformed_tool_result() {
+    let handle = quill_create();
+    assert!(!handle.is_null());
+    assert_eq!(
+        command(
+            handle,
+            json!({"type":"replace_tools","tools":[{"name":"lookup","description":"Find a value","parameters":{"type":"object"}}]})
+        )["ok"],
+        true
+    );
+    for enabled in [false, true] {
+        let request = json!({"sessionId":"session","turnId":"turn","input":"Find a value","history":[],"toolNames":["lookup"]});
+        let start = if enabled {
+            json!({"type":"start","request":request,"options":{"turnEvents":true}})
+        } else {
+            json!({"type":"start","request":request})
+        };
+        let actions = command(handle, start);
+        let id = &actions["actions"][0]["operationId"];
+        let actions = command(
+            handle,
+            json!({"type":"model_completed","operationId":id,"reply":{"text":"","toolCall":{"toolCallId":"lookup-1","name":"lookup","arguments":{}}}}),
+        );
+        let steps = actions["actions"].as_array().unwrap();
+        assert_eq!(steps.len(), if enabled { 2 } else { 1 });
+        if enabled {
+            assert_eq!(
+                steps[0]["event"],
+                json!({"kind":"tool_started","sessionId":"session","turnId":"turn","toolCallId":"lookup-1","toolName":"lookup"})
+            );
+        }
+        let id = &steps.last().unwrap()["operationId"];
+        let actions = command(
+            handle,
+            json!({"type":"tool_completed","operationId":id,"data":null}),
+        );
+        let steps = actions["actions"].as_array().unwrap();
+        assert_eq!(steps.len(), if enabled { 2 } else { 1 });
+        if enabled {
+            assert_eq!(steps[0]["event"]["kind"], "tool_failed");
+        }
+        let generate = steps.last().unwrap();
+        assert_eq!(
+            generate["request"]["messages"][2]["data"]["error"]["code"],
+            "invalid_tool_result"
+        );
+        let id = &generate["operationId"];
+        assert_eq!(
+            command(
+                handle,
+                json!({"type":"model_completed","operationId":id,"reply":{"text":"done"}})
+            )["actions"][0]["type"],
+            "turn_finished"
+        );
+    }
+    unsafe {
+        quill_destroy(handle);
+    }
+}
