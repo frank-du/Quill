@@ -4,8 +4,8 @@ use crate::{
     mcp::McpStore, Action, Error, ErrorKind, HarnessConfig, ModelReply, ModelRequest, Runtime,
     Session, ToolDescriptor, TurnRequest, TurnResult,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Map, Value};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     ffi::c_char,
@@ -60,13 +60,14 @@ enum Command {
     },
     ModelCompleted {
         operation_id: String,
-        reply: Option<ModelReply>,
+        reply: Option<Value>,
         error: Option<Error>,
         diagnostics: Option<Value>,
     },
     ToolCompleted {
         operation_id: String,
-        data: Option<Map<String, Value>>,
+        #[serde(default, deserialize_with = "present_json")]
+        data: Option<Value>,
         error: Option<Error>,
     },
     Cancel {
@@ -203,19 +204,33 @@ impl QuillHandle {
                 reply,
                 error,
                 diagnostics,
-            } => Reply::actions(self.runtime.model_completed(
-                &operation_id,
-                completion(reply, error)?,
-                diagnostics,
-            )),
+            } => {
+                let result = completion(reply, error)?.and_then(|reply| {
+                    serde_json::from_value::<ModelReply>(reply).map_err(|_| {
+                        Error::new(ErrorKind::InvalidResult, "Model returned an invalid reply")
+                    })
+                });
+                Reply::actions(
+                    self.runtime
+                        .model_completed(&operation_id, result, diagnostics),
+                )
+            }
             Command::ToolCompleted {
                 operation_id,
                 data,
                 error,
-            } => Reply::actions(
-                self.runtime
-                    .tool_completed(&operation_id, completion(data, error)?),
-            ),
+            } => {
+                // Some hosts serialize an absent result as null on the error path.
+                let data = data.filter(|value| !value.is_null() || error.is_none());
+                let result = completion(data, error)?.and_then(|value| match value {
+                    Value::Object(data) => Ok(data),
+                    _ => Err(Error::new(
+                        ErrorKind::InvalidResult,
+                        "Expected a tool result object",
+                    )),
+                });
+                Reply::actions(self.runtime.tool_completed(&operation_id, result))
+            }
             Command::Cancel { run_id } => Reply::actions(self.runtime.cancel(&run_id)),
             Command::Timeout { operation_id } => {
                 Reply::actions(self.runtime.timeout(&operation_id))
@@ -294,6 +309,10 @@ impl QuillHandle {
         };
         Ok(reply)
     }
+}
+
+fn present_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 fn completion<T>(value: Option<T>, error: Option<Error>) -> Result<Result<T, Error>, Error> {

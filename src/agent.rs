@@ -179,6 +179,24 @@ impl ActiveTurn {
             request,
         });
     }
+
+    fn append_tool_result(&mut self, call: &ToolCall, data: Map<String, Value>) {
+        self.added.push(Message::new(
+            &self.request.turn_id,
+            MessageContent::Tool {
+                tool_call_id: call.tool_call_id.clone(),
+                name: call.name.clone(),
+                data,
+            },
+        ));
+    }
+}
+
+fn tool_failure(code: &str, message: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("isError".into(), Value::Bool(true)),
+        ("error".into(), json!({"code": code, "message": message})),
+    ])
 }
 
 pub(crate) fn emit(actions: &mut Vec<Action>, config: &HarnessConfig, event: LogEvent) {
@@ -362,26 +380,18 @@ impl Harness {
                 text: String::new(),
             });
         }
-        let error = if turn.tool_calls >= turn.config.max_tool_calls {
+        let error = if turn.tool_calls >= turn.config.max_tool_calls || turn.tools.is_empty() {
             Some(Error::new(
                 ErrorKind::ToolLimit,
-                "Tool call budget exhausted",
+                "No tool calls are available for this model request",
             ))
-        } else if !turn.tools.iter().any(|tool| tool.name == call.name) {
-            Some(Error::new(
-                ErrorKind::InvalidTool,
-                "Tool is not available for this turn",
-            ))
-        } else if call.tool_call_id.is_empty()
+        } else if call.tool_call_id.trim().is_empty()
             || turn.tool_call_ids.contains(&call.tool_call_id)
-            || !turn
-                .tools
-                .iter()
-                .any(|tool| tool.name == call.name && tool.accepts_arguments(&call.arguments))
+            || call.name.trim().is_empty()
         {
             Some(Error::new(
                 ErrorKind::InvalidArguments,
-                "Invalid tool call ID or arguments",
+                "Tool call requires a unique ID and a name",
             ))
         } else {
             None
@@ -395,6 +405,23 @@ impl Harness {
         turn.added
             .push(Message::tool_call(&turn.request.turn_id, &call));
         turn.tool_calls += 1;
+        let failure = match turn.tools.iter().find(|tool| tool.name == call.name) {
+            None => Some(tool_failure(
+                "tool_unavailable",
+                "This tool is unavailable in this turn.",
+            )),
+            Some(tool) if !tool.accepts_arguments(&call.arguments) => Some(tool_failure(
+                "invalid_arguments",
+                "Tool arguments do not match the parameter schema.",
+            )),
+            Some(_) => None,
+        };
+        if let Some(failure) = failure {
+            turn.log(&mut actions, "tool.rejected", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"arguments":call.arguments,"returnedToModel":true,"error":failure["error"]}));
+            turn.append_tool_result(&call, failure);
+            turn.model_action(&mut actions);
+            return actions;
+        }
         let id = new_id();
         turn.pending = Pending::Tool {
             id: id.clone(),
@@ -429,24 +456,31 @@ impl Harness {
             return self.tool_timeout(operation_id);
         }
         let mut actions = Vec::new();
-        match result {
+        let data = match result {
             Ok(data) => {
                 turn.log(&mut actions, "tool.end", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"data":data,"seconds":started.elapsed().as_secs_f64()}));
-                turn.added.push(Message::new(
-                    &turn.request.turn_id,
-                    MessageContent::Tool {
-                        tool_call_id: call.tool_call_id.clone(),
-                        name: call.name.clone(),
-                        data,
-                    },
-                ));
-                turn.model_action(&mut actions);
+                data
             }
             Err(error) => {
-                turn.log(&mut actions, "tool.error", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"message":error.message}));
-                actions.extend(self.finish(Err(error)));
+                let terminal = matches!(error.kind, ErrorKind::Cancelled | ErrorKind::ToolTimeout);
+                turn.log(&mut actions, "tool.error", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id,"message":error.message,"returnedToModel":!terminal}));
+                if terminal {
+                    actions.extend(self.finish(Err(error)));
+                    return actions;
+                }
+                if error.kind == ErrorKind::InvalidResult {
+                    tool_failure(
+                        "invalid_tool_result",
+                        "The tool returned an invalid result.",
+                    )
+                } else {
+                    tool_failure("tool_failed", "The tool could not complete the request.")
+                }
             }
-        }
+        };
+        let call = call.clone();
+        turn.append_tool_result(&call, data);
+        turn.model_action(&mut actions);
         actions
     }
 
@@ -492,7 +526,9 @@ impl Harness {
             operation_id: turn.pending.id().to_owned(),
         }];
         match &turn.pending {
-            Pending::Tool { call, .. } => turn.log(&mut actions, "tool.cancelled", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id})),
+            Pending::Tool { call, .. } => {
+                turn.log(&mut actions, "tool.cancelled", || json!({"step":turn.tool_calls,"name":call.name,"toolCallId":call.tool_call_id}));
+            }
             Pending::Model { started, .. } => turn.log(&mut actions, "model.end", || json!({"step":turn.model_calls,"seconds":started.elapsed().as_secs_f64(),"text":turn.draft,"error":Error::cancelled()})),
         }
         actions.extend(self.finish(Err(Error::cancelled())));

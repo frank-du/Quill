@@ -455,7 +455,11 @@ impl Runtime {
             }];
             let result = match result {
                 Ok(McpResult::ToolResult(result)) => Ok(model_tool_result(&result)),
-                Err(error) if error.kind == ErrorKind::Cancelled => Err(error),
+                Err(error)
+                    if matches!(error.kind, ErrorKind::Cancelled | ErrorKind::ToolTimeout) =>
+                {
+                    Err(error)
+                }
                 Err(error) => Ok(Map::from_iter([
                     ("isError".into(), Value::Bool(true)),
                     ("message".into(), Value::String(error.message)),
