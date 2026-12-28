@@ -33,6 +33,25 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 
 产物位于 `target/Quill.xcframework`（真机 arm64、Apple Silicon 模拟器 arm64），包含 `libquill.a`、头文件和 module map。在 Xcode 的宿主 target 中链接该静态 XCFramework，添加 Security.framework 和 `libiconv.tbd`，使用 `#include <quill.h>`（或通过模块 `Quill` 导入）。头文件和 Rust ABI 的版本应保持一致。Intel 模拟器构建可以在后续实际需要时加入。
 
+
+## 发布 Apple 构建产物
+
+GitHub Actions 在 PR 和 `main` 的推送上运行 Linux 与 Windows 测试。将工作流合入 `main` 后，从检出的发布提交创建和推送版本 tag。`Cargo.toml` 和 `CHANGELOG.md` 应包含对应版本。
+
+```sh
+git tag -a v0.4.0 -m 'Quill v0.4.0'
+git push origin v0.4.0
+```
+
+tag 触发测试及 macOS arm64 打包。测试、打包和 Objective-C 示例验证通过后，工作流将 iOS XCFramework 与 macOS arm64 静态库两个 ZIP 加入 GitHub Release 草稿。在仓库的 Releases 页面核对附件后即可发布。
+
+在安装 Xcode 的 Mac 上也可使用同一份脚本打包。压缩包保存在 `target/release-assets/<tag>/`。
+
+```sh
+rustup target add aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
+./scripts/package-apple-release.sh v0.4.0
+```
+
 ## C ABI 和生命周期
 
 参见 [`include/quill.h`](../include/quill.h)。

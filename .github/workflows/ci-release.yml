@@ -1,0 +1,73 @@
+name: Quill CI and release
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal
+      - name: Run Rust tests
+        run: cargo +stable test --locked
+
+  release:
+    name: Build Apple packages and draft the release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust targets
+        run: >-
+          rustup toolchain install stable --profile minimal
+          --target aarch64-apple-darwin,aarch64-apple-ios,aarch64-apple-ios-sim
+      - name: Package iOS and macOS libraries
+        run: ./scripts/package-apple-release.sh "$GITHUB_REF_NAME"
+      - name: Check the macOS C ABI
+        run: |
+          xcrun clang -fobjc-arc -Iinclude examples/objc_host.m \
+            target/aarch64-apple-darwin/release/libquill.a \
+            -framework Foundation -framework Security -liconv \
+            -o "$RUNNER_TEMP/quill-objc-host"
+          "$RUNNER_TEMP/quill-objc-host" --v04
+      - name: Create release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version_dir="target/release-assets/$GITHUB_REF_NAME"
+          notes="$RUNNER_TEMP/quill-release-notes.md"
+          awk -v heading="## $GITHUB_REF_NAME" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "Missing changelog entry for $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            "$version_dir/quill-$GITHUB_REF_NAME-ios.xcframework.zip" \
+            "$version_dir/quill-$GITHUB_REF_NAME-macos-arm64.zip" \
+            --verify-tag --draft --title "Quill $GITHUB_REF_NAME" --notes-file "$notes"
